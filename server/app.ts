@@ -132,6 +132,16 @@ app.get('/api/auth/bootstrap-status', async (_req, res) => {
     return;
   }
 
+  const rawServiceKey = (process.env.SUPABASE_SERVICE_ROLE_KEY ?? '').trim();
+  if (rawServiceKey.startsWith('sb_publishable_')) {
+    res.json({
+      ...fallback,
+      configWarning:
+        'SUPABASE_SERVICE_ROLE_KEY saat ini masih berisi Publishable Key (sb_publishable_...). Ganti dengan Secret Key (sb_secret_...) atau legacy service_role key (eyJ...) dari Supabase → Project Settings → API Keys.',
+    });
+    return;
+  }
+
   try {
     const admin = requireSupabaseAdmin();
     await ensureMasterCatalogSeeded(admin);
@@ -153,10 +163,27 @@ app.get('/api/auth/bootstrap-status', async (_req, res) => {
     ]);
 
     if (adminRes.error || schoolRes.error) {
+      const dbErr = adminRes.error ?? schoolRes.error;
+      const code = String(dbErr?.code ?? '');
+      const msg = String(dbErr?.message ?? '');
+      const isMissingTable =
+        code === '42P01' ||
+        code === 'PGRST205' ||
+        /relation .* does not exist|could not find the table/i.test(msg);
+      const isInvalidKey = /invalid api key|jwt|unauthorized|forbidden|permission denied/i.test(
+        msg
+      );
+      let configWarning =
+        'Skema Supabase belum dimigrasi. Jalankan supabase/migrations/001_initial_schema_rls.sql di SQL Editor Supabase.';
+      if (isInvalidKey) {
+        configWarning =
+          'Kunci SUPABASE_SERVICE_ROLE_KEY ditolak oleh Supabase. Pastikan menggunakan Secret Key (sb_secret_...) atau legacy service_role key yang valid.';
+      } else if (!isMissingTable && msg) {
+        configWarning = `Koneksi Supabase bermasalah (${code || 'error'}): ${msg}`;
+      }
       res.json({
         ...fallback,
-        configWarning:
-          'Skema Supabase belum dimigrasi. Jalankan supabase/migrations/001_initial_schema_rls.sql di SQL Editor Supabase.',
+        configWarning,
       });
       return;
     }

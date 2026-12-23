@@ -36,6 +36,7 @@ export function AuthGate({
   onAuthenticated,
   onBackToPublic,
 }: AuthGateProps) {
+  const [mode, setMode] = useState<'login' | 'setup'>(hasAdmin ? 'login' : 'setup');
   const [fullName, setFullName] = useState('');
   const [username, setUsername] = useState('admin');
   const [setupToken, setSetupToken] = useState('');
@@ -46,23 +47,25 @@ export function AuthGate({
   const [error, setError] = useState('');
   const [bgFailed, setBgFailed] = useState(false);
 
+  const isSetupMode = !hasAdmin && mode === 'setup';
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
-    if (!hasAdmin && password.length < 10) {
+    if (isSetupMode && password.length < 10) {
       setError('Kata sandi Super Admin minimal 10 karakter.');
       return;
     }
-    if (!hasAdmin && password !== confirmPassword) {
+    if (isSetupMode && password !== confirmPassword) {
       setError('Konfirmasi kata sandi tidak cocok.');
       return;
     }
     setLoading(true);
     try {
-      const endpoint = hasAdmin ? '/api/auth/login' : '/api/auth/setup-admin';
-      const body = hasAdmin
-        ? { identifier, password }
-        : { setupToken, fullName, username: username.trim() || 'admin', email: identifier, password };
+      const endpoint = isSetupMode ? '/api/auth/setup-admin' : '/api/auth/login';
+      const body = isSetupMode
+        ? { setupToken, fullName, username: username.trim() || 'admin', email: identifier, password }
+        : { identifier, password };
       const res = await apiRequest<{
         token: string | null;
         refreshToken?: string | null;
@@ -223,16 +226,49 @@ export function AuthGate({
               </button>
             )}
             <div className="text-xs font-semibold text-[#267451] mb-2">
-              {hasAdmin ? 'Portal Internal Terproteksi (/internal)' : 'Penyiapan Pertama Sistem'}
+              {isSetupMode ? 'Penyiapan Pertama Sistem' : 'Portal Internal Terproteksi (/internal)'}
             </div>
             <h2 className="font-display text-2xl sm:text-[28px] font-semibold text-[#123D30] tracking-tight">
-              {hasAdmin ? 'Masuk ke Sistem' : 'Buat Akun Super Admin'}
+              {isSetupMode ? 'Buat Akun Super Admin' : 'Masuk ke Sistem'}
             </h2>
             <p className="mt-2 text-sm text-[#55635B] leading-relaxed">
-              {hasAdmin
-                ? 'Masukkan username atau email beserta kata sandi yang terdaftar.'
-                : 'Daftarkan akun Super Admin pertama untuk mulai mengelola seluruh data lembaga.'}
+              {isSetupMode
+                ? 'Daftarkan akun Super Admin pertama untuk mulai mengelola seluruh data lembaga.'
+                : 'Masukkan username atau email beserta kata sandi yang terdaftar.'}
             </p>
+
+            {!hasAdmin && (
+              <div className="mt-5 grid grid-cols-2 gap-1 p-1 bg-[#F3EDE0] rounded-lg">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMode('login');
+                    setError('');
+                  }}
+                  className={`py-1.5 text-xs font-medium rounded-md transition-colors cursor-pointer ${
+                    mode === 'login'
+                      ? 'bg-white text-[#123D30] shadow-xs'
+                      : 'text-[#55635B] hover:text-[#123D30]'
+                  }`}
+                >
+                  Masuk (Sudah Terdaftar)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMode('setup');
+                    setError('');
+                  }}
+                  className={`py-1.5 text-xs font-medium rounded-md transition-colors cursor-pointer ${
+                    mode === 'setup'
+                      ? 'bg-white text-[#123D30] shadow-xs'
+                      : 'text-[#55635B] hover:text-[#123D30]'
+                  }`}
+                >
+                  Setup Admin Pertama
+                </button>
+              </div>
+            )}
 
             {configWarning && (
               <div className="mt-5">
@@ -247,7 +283,7 @@ export function AuthGate({
             )}
 
             <form onSubmit={handleSubmit} className="mt-7 space-y-4">
-              {!hasAdmin && (
+              {isSetupMode && (
                 <>
                   <Field
                     label="Setup Token Server"
@@ -292,16 +328,16 @@ export function AuthGate({
               )}
 
               <Field
-                label={hasAdmin ? 'Username atau Email' : 'Alamat Email'}
+                label={isSetupMode ? 'Alamat Email' : 'Username atau Email'}
                 required
               >
                 <input
-                  type={hasAdmin ? 'text' : 'email'}
+                  type={isSetupMode ? 'email' : 'text'}
                   required
                   autoComplete="username"
                   value={identifier}
                   onChange={(e) => setIdentifier(e.target.value)}
-                  placeholder={hasAdmin ? 'admin atau nama@sekolah.sch.id' : 'nama@sekolah.sch.id'}
+                  placeholder={isSetupMode ? 'nama@sekolah.sch.id' : 'admin atau nama@sekolah.sch.id'}
                   className={inputCls}
                 />
               </Field>
@@ -309,13 +345,13 @@ export function AuthGate({
               <Field
                 label="Kata Sandi"
                 required
-                hint={!hasAdmin ? 'Minimal 10 karakter.' : undefined}
+                hint={isSetupMode ? 'Minimal 10 karakter.' : undefined}
               >
                 <input
                   type="password"
                   required
                   autoComplete="current-password"
-                  minLength={hasAdmin ? 1 : 10}
+                  minLength={isSetupMode ? 10 : 1}
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder="Masukkan kata sandi"
@@ -323,7 +359,7 @@ export function AuthGate({
                 />
               </Field>
 
-              {!hasAdmin && (
+              {isSetupMode && (
                 <Field label="Konfirmasi Kata Sandi" required>
                   <input
                     type="password"
@@ -341,9 +377,9 @@ export function AuthGate({
                 <span>
                   {loading
                     ? 'Memverifikasi...'
-                    : hasAdmin
-                    ? 'Masuk ke Dashboard'
-                    : 'Aktifkan & Masuk sebagai Admin'}
+                    : isSetupMode
+                    ? 'Aktifkan & Masuk sebagai Admin'
+                    : 'Masuk ke Dashboard'}
                 </span>
                 <ArrowRight className="w-4 h-4" />
               </Button>
