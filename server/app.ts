@@ -1,0 +1,3292 @@
+import express from 'express';
+import 'dotenv/config';
+import * as XLSX from 'xlsx';
+import { z } from 'zod';
+import type {
+  AssessmentScaleType,
+  DatabasePayload,
+  ReportWorkflowStatus,
+  UserRole,
+} from '../src/types.ts';
+import {
+  MIN_PASSWORD_LENGTH,
+  checkLoginRateLimit,
+  clearLoginFailures,
+  mapProfileRow,
+  recordLoginFailure,
+  requireAuth,
+  requireRoles,
+  verifySetupToken,
+  type AuthedRequest,
+} from './auth.ts';
+import { generateStudentNarrative } from './gemini.ts';
+import { generatePostgresMigrationSql } from './postgresSchemaSql.ts';
+import {
+  DEFAULT_SCHOOL_LOGO,
+  loadIndicatorsCatalog,
+  normalizeBtqValue,
+  normalizeGeneralValue,
+} from './seedFromCsv.ts';
+import { makeId } from './store.ts';
+import {
+  STORAGE_BUCKETS,
+  checkSupabaseStatus,
+  createSignedUrlForRef,
+  createSignedUrlsBatch,
+  getSupabaseAdminClient,
+  getSupabasePublicClient,
+  isSupabaseAdminConfigured,
+  requireSupabaseAdmin,
+  uploadPrivateImage,
+  uploadPublicSchoolLogo,
+} from './supabase.ts';
+import {
+  appendAuditLogDb,
+  assertDbOk,
+  canAccessClass,
+  canAccessStudent,
+  deleteStudentAndAssets,
+  ensureMasterCatalogSeeded,
+  getAccessibleStudentIds,
+  loadFullDatabase,
+} from './supabaseRepo.ts';
+
+export const app = express();
+app.disable('x-powered-by');
+app.set('trust proxy', 1);
+app.use(express.json({ limit: '8mb' }));
+
+// Security headers (no X-Frame-Options because embedded preview runs in an iframe)
+app.use((_req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  next();
+});
+
+// Helper: attach fresh signed URLs to private student photos and portfolio files
+async function attachSignedUrls(db: DatabasePayload): Promise<void> {
+  const photoRefs = db.students
+    .map((s) => s.photoUrl)
+    .filter((u): u is string => Boolean(u && u.startsWith('storage://')));
+  const portfolioRefs = db.portfolios
+    .map((p) => p.fileUrl)
+    .filter((u): u is string => Boolean(u && u.startsWith('storage://')));
+
+  const [photoMap, portMap] = await Promise.all([
+    createSignedUrlsBatch(STORAGE_BUCKETS.STUDENT_PHOTOS, photoRefs, 3600),
+    createSignedUrlsBatch(STORAGE_BUCKETS.PORTFOLIOS, portfolioRefs, 3600),
+  ]);
+
+  for (const s of db.students) {
+    if (s.photoUrl && s.photoUrl.startsWith('storage://')) {
+      s.photoUrl = photoMap.get(s.photoUrl) ?? undefined;
+    }
+  }
+  for (const p of db.portfolios) {
+    if (p.fileUrl && p.fileUrl.startsWith('storage://')) {
+      p.fileUrl = portMap.get(p.fileUrl) ?? '';
+    }
+  }
+}
+
+async function resolveStudentOrError(
+  db: DatabasePayload,
+  auth: NonNullable<AuthedRequest['auth']>,
+  studentId: string,
+  res: express.Response
+) {
+  const student = db.students.find((s) => s.id === studentId);
+  if (!student) {
+    res.status(404).json({ error: 'Peserta didik tidak ditemukan.' });
+    return null;
+  }
+  if (!canAccessStudent(db, auth, student.id)) {
+    res.status(403).json({ error: 'Anda tidak memiliki akses ke data peserta didik ini.' });
+    return null;
+  }
+  return student;
+}
+
+// =========================================================================
+// PUBLIC AUTH & BOOTSTRAP ENDPOINTS (NO PII EXPOSED!)
+// =========================================================================
+app.get('/api/auth/bootstrap-status', async (_req, res) => {
+  const catalog = loadIndicatorsCatalog();
+  const fallback = {
+    hasAdmin: false,
+    schoolName: 'Haisya Pre School',
+    schoolTagline: 'Aku Siap Masuk Sekolah',
+    logoUrl: DEFAULT_SCHOOL_LOGO,
+    studentCount: 0,
+    indicatorCount: catalog.indicators.length,
+    supabaseReady: false,
+    setupConfigured: Boolean((process.env.SETUP_TOKEN ?? '').trim()),
+  };
+
+  if (!isSupabaseAdminConfigured()) {
+    res.json({
+      ...fallback,
+      configWarning:
+        'SUPABASE_SERVICE_ROLE_KEY belum diatur di server. Silakan lengkapi environment variable dan jalankan migrasi SQL Supabase.',
+    });
+    return;
+  }
+
+  try {
+    const admin = requireSupabaseAdmin();
+    await ensureMasterCatalogSeeded(admin);
+
+    const [adminRes, schoolRes, stuCountRes, indCountRes] = await Promise.all([
+      admin
+        .from('profiles')
+        .select('id', { count: 'exact' })
+        .eq('role', 'SUPER_ADMIN')
+        .eq('is_active', true)
+        .limit(1),
+      admin
+        .from('schools')
+        .select('name, tagline, logo_url')
+        .limit(1)
+        .maybeSingle(),
+      admin.from('students').select('id', { count: 'exact' }).limit(1),
+      admin.from('indicators').select('id', { count: 'exact' }).limit(1),
+    ]);
+
+    if (adminRes.error || schoolRes.error) {
+      res.json({
+        ...fallback,
+        configWarning:
+          'Skema Supabase belum dimigrasi. Jalankan supabase/migrations/001_initial_schema_rls.sql di SQL Editor Supabase.',
+      });
+      return;
+    }
+
+    res.json({
+      hasAdmin: (adminRes.count ?? 0) > 0,
+      schoolName: schoolRes.data?.name ?? fallback.schoolName,
+      schoolTagline: schoolRes.data?.tagline ?? fallback.schoolTagline,
+      logoUrl: schoolRes.data?.logo_url ?? fallback.logoUrl,
+      studentCount: stuCountRes.count ?? 0,
+      indicatorCount: indCountRes.count ?? catalog.indicators.length,
+      supabaseReady: true,
+      setupConfigured: Boolean((process.env.SETUP_TOKEN ?? '').trim()),
+    });
+  } catch (err) {
+    res.json({
+      ...fallback,
+      configWarning:
+        err instanceof Error ? err.message : 'Gagal menghubungi proyek Supabase.',
+    });
+  }
+});
+
+const setupAdminSchema = z.object({
+  setupToken: z.string().trim().min(1).optional(),
+  fullName: z.string().trim().min(2).max(120),
+  email: z.string().trim().email().max(160),
+  username: z.string().trim().min(3).max(60).optional(),
+  password: z.string().min(MIN_PASSWORD_LENGTH).max(128),
+});
+
+app.post('/api/auth/setup-admin', async (req, res) => {
+  // 1. Verify SETUP_TOKEN strictly (timing-safe)
+  const headerToken =
+    typeof req.headers['x-setup-token'] === 'string'
+      ? req.headers['x-setup-token']
+      : undefined;
+  const bodyToken =
+    typeof req.body?.setupToken === 'string' ? req.body.setupToken : undefined;
+  const tokenCheck = verifySetupToken(bodyToken ?? headerToken);
+  if (!tokenCheck.configured) {
+    res.status(503).json({
+      error:
+        'Endpoint setup-admin dinonaktifkan karena SETUP_TOKEN belum dikonfigurasi pada environment server.',
+    });
+    return;
+  }
+  if (!tokenCheck.valid) {
+    res.status(403).json({
+      error: 'SETUP_TOKEN tidak valid.',
+    });
+    return;
+  }
+
+  const parsed = setupAdminSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({
+      error: `Data pendaftaran admin tidak valid (kata sandi minimal ${MIN_PASSWORD_LENGTH} karakter).`,
+    });
+    return;
+  }
+
+  if (!isSupabaseAdminConfigured()) {
+    res.status(503).json({
+      error:
+        'SUPABASE_SERVICE_ROLE_KEY belum dikonfigurasi di server.',
+    });
+    return;
+  }
+
+  try {
+    const admin = requireSupabaseAdmin();
+    await ensureMasterCatalogSeeded(admin);
+
+    const existingAdmin = await admin
+      .from('profiles')
+      .select('id', { count: 'exact' })
+      .eq('role', 'SUPER_ADMIN')
+      .eq('is_active', true)
+      .limit(1);
+    assertDbOk('profiles', existingAdmin);
+    if ((existingAdmin.count ?? 0) > 0) {
+      res.status(409).json({
+        error:
+          'Akun Super Admin sudah terdaftar. Silakan masuk menggunakan email/username dan kata sandi Anda.',
+      });
+      return;
+    }
+
+    const email = parsed.data.email.toLowerCase();
+    const createAuthRes = await admin.auth.admin.createUser({
+      email,
+      password: parsed.data.password,
+      email_confirm: true,
+      user_metadata: { full_name: parsed.data.fullName },
+    });
+    if (createAuthRes.error || !createAuthRes.data.user) {
+      res.status(400).json({
+        error:
+          createAuthRes.error?.message ?? 'Gagal membuat akun di Supabase Auth.',
+      });
+      return;
+    }
+
+    const profileId = makeId('usr');
+    const insRes = await admin
+      .from('profiles')
+      .insert({
+        id: profileId,
+        auth_user_id: createAuthRes.data.user.id,
+        username: parsed.data.username ? parsed.data.username.toLowerCase() : 'admin',
+        email,
+        full_name: parsed.data.fullName,
+        role: 'SUPER_ADMIN',
+        teacher_id: null,
+        parent_id: null,
+        is_active: true,
+      })
+      .select('*')
+      .single();
+
+    if (insRes.error) {
+      // Roll back auth user on profile insert failure
+      await admin.auth.admin.deleteUser(createAuthRes.data.user.id);
+      throw new Error(`Gagal menyimpan profil Super Admin: ${insRes.error.message}`);
+    }
+
+    await appendAuditLogDb(admin, {
+      actorId: profileId,
+      actorName: parsed.data.fullName,
+      actorRole: 'SUPER_ADMIN',
+      action: 'SETUP_SUPER_ADMIN',
+      entityType: 'USER',
+      entityId: profileId,
+      summary: `Akun Super Admin pertama dibuat di Supabase Auth (${email}).`,
+    });
+
+    // Sign in so client gets persistent Supabase Auth tokens
+    const pub = getSupabasePublicClient();
+    let session = null;
+    if (pub) {
+      const signInRes = await pub.auth.signInWithPassword({
+        email,
+        password: parsed.data.password,
+      });
+      if (!signInRes.error) session = signInRes.data.session;
+    }
+
+    const safe = mapProfileRow(insRes.data as Parameters<typeof mapProfileRow>[0]);
+    res.status(201).json({
+      token: session?.access_token ?? null,
+      refreshToken: session?.refresh_token ?? null,
+      user: safe,
+      activeRole: 'SUPER_ADMIN',
+    });
+  } catch (err) {
+    res.status(500).json({
+      error: err instanceof Error ? err.message : 'Gagal membuat akun Super Admin.',
+    });
+  }
+});
+
+const loginSchema = z.object({
+  identifier: z.string().trim().min(1).optional(),
+  email: z.string().trim().min(1).optional(),
+  username: z.string().trim().min(1).optional(),
+  password: z.string().min(1),
+});
+
+app.post('/api/auth/login', async (req, res) => {
+  const parsed = loginSchema.safeParse(req.body);
+  const rawIdentifier = (
+    parsed.success
+      ? parsed.data.identifier || parsed.data.username || parsed.data.email || ''
+      : ''
+  )
+    .trim()
+    .toLowerCase();
+
+  if (!parsed.success || !rawIdentifier) {
+    res.status(400).json({ error: 'Username/email dan kata sandi wajib diisi.' });
+    return;
+  }
+
+  // Rate limit failed login attempts
+  const rl = checkLoginRateLimit(req, rawIdentifier);
+  if (!rl.allowed) {
+    res.setHeader('Retry-After', String(rl.retryAfterSec));
+    res.status(429).json({
+      error: `Terlalu banyak percobaan login gagal. Coba kembali dalam ${Math.ceil(rl.retryAfterSec / 60)} menit.`,
+    });
+    return;
+  }
+
+  const admin = getSupabaseAdminClient();
+  const pub = getSupabasePublicClient();
+  if (!admin || !pub) {
+    res.status(503).json({
+      error:
+        'Koneksi server Supabase belum lengkap (pastikan SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, dan SUPABASE_SERVICE_ROLE_KEY sudah diatur).',
+    });
+    return;
+  }
+
+  try {
+    let loginEmail = rawIdentifier;
+    if (!rawIdentifier.includes('@')) {
+      const lookup = await admin
+        .from('profiles')
+        .select('email, is_active')
+        .eq('username', rawIdentifier)
+        .maybeSingle();
+      if (lookup.error || !lookup.data || !lookup.data.is_active) {
+        recordLoginFailure(req, rawIdentifier);
+        res.status(401).json({ error: 'Username/email atau kata sandi tidak sesuai.' });
+        return;
+      }
+      loginEmail = String(lookup.data.email).toLowerCase();
+    }
+
+    const signInRes = await pub.auth.signInWithPassword({
+      email: loginEmail,
+      password: parsed.data.password,
+    });
+    if (signInRes.error || !signInRes.data.session || !signInRes.data.user) {
+      recordLoginFailure(req, rawIdentifier);
+      res.status(401).json({ error: 'Username/email atau kata sandi tidak sesuai.' });
+      return;
+    }
+
+    const profRes = await admin
+      .from('profiles')
+      .select(
+        'id, auth_user_id, username, email, full_name, role, teacher_id, parent_id, is_active, created_at, updated_at'
+      )
+      .eq('auth_user_id', signInRes.data.user.id)
+      .maybeSingle();
+
+    if (profRes.error || !profRes.data || !profRes.data.is_active) {
+      recordLoginFailure(req, rawIdentifier);
+      res.status(403).json({ error: 'Akun Anda tidak aktif atau profil belum terdaftar.' });
+      return;
+    }
+
+    clearLoginFailures(req, rawIdentifier);
+    const safe = mapProfileRow(profRes.data as Parameters<typeof mapProfileRow>[0]);
+    res.json({
+      token: signInRes.data.session.access_token,
+      refreshToken: signInRes.data.session.refresh_token,
+      user: safe,
+      activeRole: safe.role,
+    });
+  } catch (err) {
+    res.status(500).json({
+      error: err instanceof Error ? err.message : 'Gagal memproses login.',
+    });
+  }
+});
+
+app.get('/api/auth/me', requireAuth, async (req: AuthedRequest, res) => {
+  try {
+    const admin = requireSupabaseAdmin();
+    const profRes = await admin
+      .from('profiles')
+      .select(
+        'id, auth_user_id, username, email, full_name, role, teacher_id, parent_id, is_active, created_at, updated_at'
+      )
+      .eq('id', req.auth!.userId)
+      .maybeSingle();
+    if (profRes.error || !profRes.data || !profRes.data.is_active) {
+      res.status(401).json({ error: 'Akun tidak ditemukan atau sudah dinonaktifkan.' });
+      return;
+    }
+    res.json({
+      user: mapProfileRow(profRes.data as Parameters<typeof mapProfileRow>[0]),
+      activeRole: req.auth!.activeRole,
+    });
+  } catch (err) {
+    res.status(500).json({
+      error: err instanceof Error ? err.message : 'Gagal memuat profil pengguna.',
+    });
+  }
+});
+
+// Authenticated user changes own password (min 10 chars)
+const changePasswordSchema = z.object({
+  currentPassword: z.string().min(1),
+  newPassword: z.string().min(MIN_PASSWORD_LENGTH).max(128),
+});
+
+app.post('/api/auth/change-password', requireAuth, async (req: AuthedRequest, res) => {
+  const parsed = changePasswordSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({
+      error: `Kata sandi baru minimal ${MIN_PASSWORD_LENGTH} karakter.`,
+    });
+    return;
+  }
+  try {
+    const pub = getSupabasePublicClient();
+    const admin = requireSupabaseAdmin();
+    if (!pub) {
+      res.status(503).json({ error: 'Layanan autentikasi belum siap.' });
+      return;
+    }
+    // Re-authenticate with current password
+    const verifyRes = await pub.auth.signInWithPassword({
+      email: req.auth!.email,
+      password: parsed.data.currentPassword,
+    });
+    if (verifyRes.error) {
+      res.status(401).json({ error: 'Kata sandi saat ini tidak sesuai.' });
+      return;
+    }
+    const updRes = await admin.auth.admin.updateUserById(req.auth!.authUserId, {
+      password: parsed.data.newPassword,
+    });
+    if (updRes.error) {
+      res.status(400).json({ error: updRes.error.message });
+      return;
+    }
+    await appendAuditLogDb(admin, {
+      actorId: req.auth!.userId,
+      actorName: req.auth!.fullName,
+      actorRole: req.auth!.role,
+      action: 'CHANGE_PASSWORD',
+      entityType: 'USER',
+      entityId: req.auth!.userId,
+      summary: `Pengguna ${req.auth!.email} memperbarui kata sandi.`,
+    });
+    res.json({ ok: true, message: 'Kata sandi berhasil diperbarui.' });
+  } catch (err) {
+    res.status(500).json({
+      error: err instanceof Error ? err.message : 'Gagal memperbarui kata sandi.',
+    });
+  }
+});
+
+// Super Admin can preview any role view (server validates real profile.role === 'SUPER_ADMIN')
+const switchRoleSchema = z.object({
+  role: z.enum([
+    'SUPER_ADMIN',
+    'KEPALA_SEKOLAH',
+    'GURU_KELAS',
+    'GURU_PENDAMPING',
+    'ORANG_TUA',
+  ]),
+});
+
+app.post('/api/auth/switch-role', requireAuth, async (req: AuthedRequest, res) => {
+  if (req.auth?.role !== 'SUPER_ADMIN') {
+    res.status(403).json({
+      error: 'Hanya Super Admin yang dapat melakukan simulasi peran.',
+    });
+    return;
+  }
+  const parsed = switchRoleSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Peran tidak valid.' });
+    return;
+  }
+  const admin = requireSupabaseAdmin();
+  const profRes = await admin
+    .from('profiles')
+    .select(
+      'id, auth_user_id, username, email, full_name, role, teacher_id, parent_id, is_active, created_at, updated_at'
+    )
+    .eq('id', req.auth.userId)
+    .maybeSingle();
+  if (profRes.error || !profRes.data) {
+    res.status(404).json({ error: 'Akun tidak ditemukan.' });
+    return;
+  }
+  res.json({
+    user: mapProfileRow(profRes.data as Parameters<typeof mapProfileRow>[0]),
+    activeRole: parsed.data.role,
+  });
+});
+
+// =========================================================================
+// PROTECTED PRIVATE STORAGE ACCESS (SIGNED URL + OWNERSHIP CHECK)
+// =========================================================================
+app.get('/api/uploads/:fileName', requireAuth, async (req: AuthedRequest, res) => {
+  try {
+    const fileName = String(req.params.fileName);
+    if (!/^[a-zA-Z0-9._-]+$/.test(fileName)) {
+      res.status(400).json({ error: 'Nama file tidak valid.' });
+      return;
+    }
+    const admin = requireSupabaseAdmin();
+    const { db } = await loadFullDatabase(admin);
+
+    // Find owning student either from portfolio item or student photo
+    const port = db.portfolios.find(
+      (p) => p.fileName === fileName || p.fileUrl.endsWith(`/${fileName}`)
+    );
+    const stuByPhoto = db.students.find(
+      (s) => s.photoUrl && s.photoUrl.endsWith(`/${fileName}`)
+    );
+    const ownerStudentId = port?.studentId ?? stuByPhoto?.id;
+    const rawRef = port?.fileUrl ?? stuByPhoto?.photoUrl;
+
+    if (!ownerStudentId || !rawRef) {
+      res.status(404).json({ error: 'File tidak ditemukan.' });
+      return;
+    }
+    if (!canAccessStudent(db, req.auth!, ownerStudentId)) {
+      res.status(403).json({ error: 'Anda tidak memiliki akses ke file ini.' });
+      return;
+    }
+    const signedUrl = await createSignedUrlForRef(rawRef, 300);
+    if (!signedUrl) {
+      res.status(404).json({ error: 'Signed URL tidak dapat dibuat.' });
+      return;
+    }
+    res.redirect(302, signedUrl);
+  } catch (err) {
+    res.status(500).json({
+      error: err instanceof Error ? err.message : 'Gagal mengakses file.',
+    });
+  }
+});
+
+// =========================================================================
+// WORKSPACE DATA (SOLELY FROM SUPABASE, STRICTLY ROLE-SCOPED)
+// =========================================================================
+app.get('/api/workspace', requireAuth, async (req: AuthedRequest, res) => {
+  try {
+    const admin = requireSupabaseAdmin();
+    const { db, users } = await loadFullDatabase(admin);
+    const role = req.auth!.activeRole;
+    const allowedIds = getAccessibleStudentIds(db, req.auth!);
+
+    const filterByStudent = <T extends { studentId: string }>(items: T[]): T[] => {
+      if (allowedIds === null) return items;
+      return items.filter((item) => allowedIds.has(item.studentId));
+    };
+
+    // STRICT: Parents ONLY see PUBLISHED semester reports (never APPROVED/DRAFT/REVIEW)
+    const semesterReports = filterByStudent(db.semesterReports).filter((r) => {
+      if (role === 'ORANG_TUA') {
+        return r.status === 'PUBLISHED';
+      }
+      return true;
+    });
+
+    // Sign private photos and portfolio evidence before sending to client
+    await attachSignedUrls(db);
+
+    const visibleNotifications = db.notifications.filter((n) => {
+      if (role === 'SUPER_ADMIN' || role === 'KEPALA_SEKOLAH') return true;
+      if (n.targetUserId && n.targetUserId === req.auth?.userId) return true;
+      if (role === 'ORANG_TUA') {
+        // STRICT: Only own child's notifications OR announcements without studentId
+        if (n.studentId) {
+          return Boolean(allowedIds?.has(n.studentId));
+        }
+        return !n.targetRole || n.targetRole === 'ORANG_TUA';
+      }
+      // Teachers
+      if (n.studentId) {
+        return Boolean(allowedIds?.has(n.studentId));
+      }
+      return !n.targetRole || n.targetRole === role;
+    });
+
+    res.json({
+      meta: db.meta,
+      school: db.school,
+      academicYears: db.academicYears,
+      semesters: db.semesters,
+      classes: db.classes,
+      teachers: db.teachers,
+      parents:
+        role === 'ORANG_TUA'
+          ? db.parents.filter((p) => p.id === req.auth?.parentId)
+          : db.parents,
+      students:
+        allowedIds === null
+          ? db.students
+          : db.students.filter((s) => allowedIds.has(s.id)),
+      domains: db.domains,
+      subdomains: db.subdomains,
+      indicators: db.indicators,
+      assessmentScales: db.assessmentScales,
+      baselineAssessments: filterByStudent(db.baselineAssessments),
+      summarySnapshots: filterByStudent(db.summarySnapshots),
+      dailyReports: filterByStudent(db.dailyReports),
+      observations: filterByStudent(db.observations),
+      weeklyReports: filterByStudent(db.weeklyReports),
+      monthlyReports: filterByStudent(db.monthlyReports),
+      semesterReports,
+      portfolios: filterByStudent(db.portfolios),
+      developmentPlans: filterByStudent(db.developmentPlans),
+      parentFeedback: filterByStudent(db.parentFeedback),
+      notifications: visibleNotifications,
+      auditLogs:
+        role === 'SUPER_ADMIN' || role === 'KEPALA_SEKOLAH'
+          ? db.auditLogs.slice(0, 120)
+          : [],
+      users:
+        role === 'SUPER_ADMIN' || role === 'KEPALA_SEKOLAH' ? users : [],
+      activeRole: role,
+    });
+  } catch (err) {
+    res.status(500).json({
+      error: err instanceof Error ? err.message : 'Gagal memuat data dari Supabase.',
+    });
+  }
+});
+
+// =========================================================================
+// SCHOOL, ACADEMIC YEAR & SEMESTER SETTINGS
+// =========================================================================
+const schoolUpdateSchema = z.object({
+  name: z.string().trim().min(2).max(160),
+  tagline: z.string().trim().max(200).optional().default(''),
+  address: z.string().trim().max(400).optional().default(''),
+  phone: z.string().trim().max(60).optional().default(''),
+  email: z.string().trim().max(160).optional().default(''),
+  principalName: z.string().trim().max(160).optional().default(''),
+  npsn: z.string().trim().max(40).optional().default(''),
+  institutionIdentity: z.string().trim().max(200).optional().default(''),
+  logoDataUrl: z.string().optional(),
+});
+
+app.put(
+  '/api/school',
+  requireAuth,
+  requireRoles('SUPER_ADMIN'),
+  async (req: AuthedRequest, res) => {
+    const parsed = schoolUpdateSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Data identitas lembaga tidak valid.' });
+      return;
+    }
+    try {
+      const admin = requireSupabaseAdmin();
+      const cur = await admin.from('schools').select('*').limit(1).maybeSingle();
+      const schoolId = cur.data?.id ? String(cur.data.id) : 'school-haisya';
+      let logoUrl = cur.data?.logo_url ? String(cur.data.logo_url) : DEFAULT_SCHOOL_LOGO;
+      if (parsed.data.logoDataUrl) {
+        logoUrl = await uploadPublicSchoolLogo(parsed.data.logoDataUrl, 'logo-sekolah');
+      }
+      const upd = await admin
+        .from('schools')
+        .upsert({
+          id: schoolId,
+          name: parsed.data.name,
+          tagline: parsed.data.tagline,
+          address: parsed.data.address,
+          phone: parsed.data.phone,
+          email: parsed.data.email,
+          principal_name: parsed.data.principalName,
+          npsn: parsed.data.npsn,
+          institution_identity: parsed.data.institutionIdentity,
+          logo_url: logoUrl,
+        })
+        .select('*')
+        .single();
+      assertDbOk('schools', upd);
+
+      await appendAuditLogDb(admin, {
+        actorId: req.auth!.userId,
+        actorName: req.auth!.fullName,
+        actorRole: req.auth!.activeRole,
+        action: 'UPDATE_SCHOOL',
+        entityType: 'SCHOOL',
+        entityId: schoolId,
+        summary: `Identitas lembaga diperbarui (${parsed.data.name}).`,
+      });
+      res.json({
+        id: upd.data.id,
+        name: upd.data.name,
+        tagline: upd.data.tagline,
+        logoUrl: upd.data.logo_url,
+        address: upd.data.address,
+        phone: upd.data.phone,
+        email: upd.data.email,
+        principalName: upd.data.principal_name,
+        npsn: upd.data.npsn,
+        institutionIdentity: upd.data.institution_identity,
+        updatedAt: upd.data.updated_at,
+      });
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Gagal memperbarui identitas lembaga.',
+      });
+    }
+  }
+);
+
+app.post(
+  '/api/semesters',
+  requireAuth,
+  requireRoles('SUPER_ADMIN'),
+  async (req: AuthedRequest, res) => {
+    const schema = z.object({
+      academicYearName: z.string().trim().min(4).max(30),
+      semesterName: z.string().trim().min(2).max(60),
+      code: z.enum(['GANJIL', 'GENAP']),
+      periodLabel: z.string().trim().max(100),
+      reportDate: z.string().trim().max(30),
+      setActive: z.boolean().optional(),
+    });
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Data tahun ajaran / semester tidak valid.' });
+      return;
+    }
+    try {
+      const admin = requireSupabaseAdmin();
+      const schoolRes = await admin.from('schools').select('id').limit(1).maybeSingle();
+      const schoolId = schoolRes.data?.id ? String(schoolRes.data.id) : 'school-haisya';
+
+      let ayRes = await admin
+        .from('academic_years')
+        .select('*')
+        .eq('name', parsed.data.academicYearName)
+        .maybeSingle();
+      let ayId: string;
+      if (!ayRes.data) {
+        if (parsed.data.setActive) {
+          await admin.from('academic_years').update({ is_active: false }).neq('id', '');
+        }
+        ayId = makeId('ay');
+        ayRes = await admin
+          .from('academic_years')
+          .insert({
+            id: ayId,
+            school_id: schoolId,
+            name: parsed.data.academicYearName,
+            is_active: Boolean(parsed.data.setActive),
+          })
+          .select('*')
+          .single();
+        assertDbOk('academic_years', ayRes);
+      } else {
+        ayId = String(ayRes.data.id);
+        if (parsed.data.setActive) {
+          await admin.from('academic_years').update({ is_active: false }).neq('id', ayId);
+          await admin.from('academic_years').update({ is_active: true }).eq('id', ayId);
+        }
+      }
+
+      if (parsed.data.setActive) {
+        await admin
+          .from('semesters')
+          .update({ is_active: false, status: 'ARSIP' })
+          .neq('id', '');
+      }
+      const semId = makeId('sem');
+      const semRes = await admin
+        .from('semesters')
+        .insert({
+          id: semId,
+          academic_year_id: ayId,
+          name: parsed.data.semesterName,
+          code: parsed.data.code,
+          period_label: parsed.data.periodLabel,
+          is_active: Boolean(parsed.data.setActive),
+          status: parsed.data.setActive ? 'AKTIF' : 'ARSIP',
+          report_date: parsed.data.reportDate || null,
+        })
+        .select('*')
+        .single();
+      assertDbOk('semesters', semRes);
+
+      await appendAuditLogDb(admin, {
+        actorId: req.auth!.userId,
+        actorName: req.auth!.fullName,
+        actorRole: req.auth!.activeRole,
+        action: 'CREATE_SEMESTER',
+        entityType: 'SEMESTER',
+        entityId: semId,
+        summary: `Semester ditambahkan: ${parsed.data.academicYearName} - ${parsed.data.semesterName}.`,
+      });
+      res.status(201).json({ academicYear: ayRes.data, semester: semRes.data });
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Gagal membuat semester.',
+      });
+    }
+  }
+);
+
+// =========================================================================
+// USERS & RBAC MANAGEMENT (SUPER ADMIN, SUPABASE AUTH + PROFILES)
+// =========================================================================
+const createUserSchema = z.object({
+  fullName: z.string().trim().min(2).max(120),
+  email: z.string().trim().email().max(160),
+  username: z.string().trim().min(3).max(60).optional(),
+  password: z.string().min(MIN_PASSWORD_LENGTH).max(128),
+  role: z.enum([
+    'SUPER_ADMIN',
+    'KEPALA_SEKOLAH',
+    'GURU_KELAS',
+    'GURU_PENDAMPING',
+    'ORANG_TUA',
+  ]),
+  teacherId: z.string().nullable().optional(),
+  studentIds: z.array(z.string()).optional(),
+  phone: z.string().trim().max(40).optional(),
+});
+
+app.post(
+  '/api/users',
+  requireAuth,
+  requireRoles('SUPER_ADMIN'),
+  async (req: AuthedRequest, res) => {
+    const parsed = createUserSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({
+        error: `Data pengguna tidak valid (kata sandi minimal ${MIN_PASSWORD_LENGTH} karakter).`,
+      });
+      return;
+    }
+    try {
+      const admin = requireSupabaseAdmin();
+      const email = parsed.data.email.toLowerCase();
+
+      const authRes = await admin.auth.admin.createUser({
+        email,
+        password: parsed.data.password,
+        email_confirm: true,
+        user_metadata: { full_name: parsed.data.fullName },
+      });
+      if (authRes.error || !authRes.data.user) {
+        res.status(409).json({
+          error: authRes.error?.message ?? 'Email sudah terdaftar atau tidak valid.',
+        });
+        return;
+      }
+
+      let parentId: string | null = null;
+      if (parsed.data.role === 'ORANG_TUA') {
+        parentId = makeId('par');
+        const parRes = await admin.from('parents').insert({
+          id: parentId,
+          full_name: parsed.data.fullName,
+          phone: parsed.data.phone ?? '',
+          email,
+          address: '',
+        });
+        assertDbOk('parents', parRes);
+
+        const stuIds = parsed.data.studentIds ?? [];
+        if (stuIds.length > 0) {
+          await admin
+            .from('students')
+            .update({ parent_id: parentId, parent_name: parsed.data.fullName })
+            .in('id', stuIds);
+        }
+      }
+
+      const profileId = makeId('usr');
+      const insRes = await admin
+        .from('profiles')
+        .insert({
+          id: profileId,
+          auth_user_id: authRes.data.user.id,
+          username: parsed.data.username ? parsed.data.username.toLowerCase() : null,
+          email,
+          full_name: parsed.data.fullName,
+          role: parsed.data.role as UserRole,
+          teacher_id: parsed.data.teacherId ?? null,
+          parent_id: parentId,
+          is_active: true,
+        })
+        .select('*')
+        .single();
+
+      if (insRes.error) {
+        await admin.auth.admin.deleteUser(authRes.data.user.id);
+        throw new Error(`Gagal menyimpan profil: ${insRes.error.message}`);
+      }
+
+      await appendAuditLogDb(admin, {
+        actorId: req.auth!.userId,
+        actorName: req.auth!.fullName,
+        actorRole: req.auth!.activeRole,
+        action: 'CREATE_USER',
+        entityType: 'USER',
+        entityId: profileId,
+        summary: `Pengguna baru ditambahkan: ${parsed.data.fullName} (${parsed.data.role}).`,
+      });
+      res
+        .status(201)
+        .json(mapProfileRow(insRes.data as Parameters<typeof mapProfileRow>[0]));
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Gagal membuat akun pengguna.',
+      });
+    }
+  }
+);
+
+app.put(
+  '/api/users/:id/toggle',
+  requireAuth,
+  requireRoles('SUPER_ADMIN'),
+  async (req: AuthedRequest, res) => {
+    try {
+      const admin = requireSupabaseAdmin();
+      const targetId = String(req.params.id);
+      if (targetId === req.auth!.userId) {
+        res.status(400).json({ error: 'Anda tidak dapat menonaktifkan akun Anda sendiri.' });
+        return;
+      }
+      const cur = await admin
+        .from('profiles')
+        .select('*')
+        .eq('id', targetId)
+        .maybeSingle();
+      if (cur.error || !cur.data) {
+        res.status(404).json({ error: 'Pengguna tidak ditemukan.' });
+        return;
+      }
+      const nextActive = !cur.data.is_active;
+      const upd = await admin
+        .from('profiles')
+        .update({ is_active: nextActive })
+        .eq('id', targetId)
+        .select('*')
+        .single();
+      assertDbOk('profiles', upd);
+
+      // Ban/unban in Supabase Auth
+      await admin.auth.admin.updateUserById(String(cur.data.auth_user_id), {
+        ban_duration: nextActive ? 'none' : '876000h',
+      });
+
+      await appendAuditLogDb(admin, {
+        actorId: req.auth!.userId,
+        actorName: req.auth!.fullName,
+        actorRole: req.auth!.activeRole,
+        action: nextActive ? 'ENABLE_USER' : 'DISABLE_USER',
+        entityType: 'USER',
+        entityId: targetId,
+        summary: `Akun ${cur.data.email} ${nextActive ? 'diaktifkan' : 'dinonaktifkan'}.`,
+      });
+      res.json(mapProfileRow(upd.data as Parameters<typeof mapProfileRow>[0]));
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Gagal mengubah status akun.',
+      });
+    }
+  }
+);
+
+// Super Admin resets another user's password (min 10 chars)
+app.put(
+  '/api/users/:id/reset-password',
+  requireAuth,
+  requireRoles('SUPER_ADMIN'),
+  async (req: AuthedRequest, res) => {
+    const schema = z.object({
+      newPassword: z.string().min(MIN_PASSWORD_LENGTH).max(128),
+    });
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({
+        error: `Kata sandi baru minimal ${MIN_PASSWORD_LENGTH} karakter.`,
+      });
+      return;
+    }
+    try {
+      const admin = requireSupabaseAdmin();
+      const targetId = String(req.params.id);
+      const cur = await admin
+        .from('profiles')
+        .select('id, auth_user_id, email')
+        .eq('id', targetId)
+        .maybeSingle();
+      if (cur.error || !cur.data) {
+        res.status(404).json({ error: 'Pengguna tidak ditemukan.' });
+        return;
+      }
+      const updRes = await admin.auth.admin.updateUserById(
+        String(cur.data.auth_user_id),
+        { password: parsed.data.newPassword }
+      );
+      if (updRes.error) {
+        res.status(400).json({ error: updRes.error.message });
+        return;
+      }
+      await appendAuditLogDb(admin, {
+        actorId: req.auth!.userId,
+        actorName: req.auth!.fullName,
+        actorRole: req.auth!.activeRole,
+        action: 'RESET_PASSWORD',
+        entityType: 'USER',
+        entityId: targetId,
+        summary: `Kata sandi direset oleh Super Admin untuk ${cur.data.email}.`,
+      });
+      res.json({ ok: true, message: `Kata sandi untuk ${cur.data.email} berhasil direset.` });
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Gagal mereset kata sandi.',
+      });
+    }
+  }
+);
+
+// =========================================================================
+// CLASSES CRUD
+// =========================================================================
+const classSchema = z.object({
+  name: z.string().trim().min(2).max(100),
+  phase: z.string().trim().max(60).default('Fondasi'),
+  academicYearId: z.string().min(1),
+  homeroomTeacherId: z.string().nullable().optional(),
+  assistantTeacherIds: z.array(z.string()).optional().default([]),
+  ageGroup: z.string().trim().max(40).optional().default(''),
+  description: z.string().trim().max(400).optional().default(''),
+  isActive: z.boolean().optional().default(true),
+});
+
+async function syncClassTeachers(
+  admin: NonNullable<ReturnType<typeof getSupabaseAdminClient>>,
+  classId: string,
+  homeroomTeacherId: string | null,
+  assistantTeacherIds: string[]
+) {
+  await admin.from('class_teachers').delete().eq('class_id', classId);
+  const rows: { class_id: string; teacher_id: string; assignment_role: string }[] = [];
+  const seen = new Set<string>();
+  if (homeroomTeacherId) {
+    rows.push({
+      class_id: classId,
+      teacher_id: homeroomTeacherId,
+      assignment_role: 'WALI_KELAS',
+    });
+    seen.add(homeroomTeacherId);
+  }
+  for (const tid of assistantTeacherIds) {
+    if (!tid || seen.has(tid)) continue;
+    rows.push({ class_id: classId, teacher_id: tid, assignment_role: 'PENDAMPING' });
+    seen.add(tid);
+  }
+  if (rows.length > 0) {
+    await admin.from('class_teachers').insert(rows);
+  }
+}
+
+app.post(
+  '/api/classes',
+  requireAuth,
+  requireRoles('SUPER_ADMIN', 'KEPALA_SEKOLAH'),
+  async (req: AuthedRequest, res) => {
+    const parsed = classSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Data kelas tidak valid.' });
+      return;
+    }
+    try {
+      const admin = requireSupabaseAdmin();
+      const id = makeId('cls');
+      const ins = await admin
+        .from('classes')
+        .insert({
+          id,
+          academic_year_id: parsed.data.academicYearId,
+          homeroom_teacher_id: parsed.data.homeroomTeacherId ?? null,
+          name: parsed.data.name,
+          phase: parsed.data.phase,
+          age_group: parsed.data.ageGroup,
+          description: parsed.data.description,
+          is_active: parsed.data.isActive,
+        })
+        .select('*')
+        .single();
+      assertDbOk('classes', ins);
+      await syncClassTeachers(
+        admin,
+        id,
+        parsed.data.homeroomTeacherId ?? null,
+        parsed.data.assistantTeacherIds
+      );
+      await appendAuditLogDb(admin, {
+        actorId: req.auth!.userId,
+        actorName: req.auth!.fullName,
+        actorRole: req.auth!.activeRole,
+        action: 'CREATE_CLASS',
+        entityType: 'CLASS',
+        entityId: id,
+        summary: `Kelas baru dibuat: ${parsed.data.name}.`,
+      });
+      res.status(201).json({
+        id,
+        ...parsed.data,
+        homeroomTeacherId: parsed.data.homeroomTeacherId ?? null,
+        createdAt: ins.data.created_at,
+        updatedAt: ins.data.updated_at,
+      });
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Gagal membuat kelas.',
+      });
+    }
+  }
+);
+
+app.put(
+  '/api/classes/:id',
+  requireAuth,
+  requireRoles('SUPER_ADMIN', 'KEPALA_SEKOLAH'),
+  async (req: AuthedRequest, res) => {
+    const parsed = classSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Data kelas tidak valid.' });
+      return;
+    }
+    try {
+      const admin = requireSupabaseAdmin();
+      const id = String(req.params.id);
+      const upd = await admin
+        .from('classes')
+        .update({
+          academic_year_id: parsed.data.academicYearId,
+          homeroom_teacher_id: parsed.data.homeroomTeacherId ?? null,
+          name: parsed.data.name,
+          phase: parsed.data.phase,
+          age_group: parsed.data.ageGroup,
+          description: parsed.data.description,
+          is_active: parsed.data.isActive,
+        })
+        .eq('id', id)
+        .select('*')
+        .maybeSingle();
+      assertDbOk('classes', upd);
+      if (!upd.data) {
+        res.status(404).json({ error: 'Kelas tidak ditemukan.' });
+        return;
+      }
+      await syncClassTeachers(
+        admin,
+        id,
+        parsed.data.homeroomTeacherId ?? null,
+        parsed.data.assistantTeacherIds
+      );
+      res.json({
+        id,
+        ...parsed.data,
+        homeroomTeacherId: parsed.data.homeroomTeacherId ?? null,
+        createdAt: upd.data.created_at,
+        updatedAt: upd.data.updated_at,
+      });
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Gagal memperbarui kelas.',
+      });
+    }
+  }
+);
+
+// =========================================================================
+// TEACHERS CRUD
+// =========================================================================
+const teacherSchema = z.object({
+  employeeCode: z.string().trim().max(40).optional().default(''),
+  fullName: z.string().trim().min(2).max(140),
+  identityNumber: z.string().trim().max(60).optional().default(''),
+  position: z.string().trim().max(100).optional().default('Guru Kelas'),
+  phone: z.string().trim().max(40).optional().default(''),
+  email: z.string().trim().max(140).optional().default(''),
+  assignedClassIds: z.array(z.string()).optional().default([]),
+  isActive: z.boolean().optional().default(true),
+  photoDataUrl: z.string().optional(),
+});
+
+app.post(
+  '/api/teachers',
+  requireAuth,
+  requireRoles('SUPER_ADMIN', 'KEPALA_SEKOLAH'),
+  async (req: AuthedRequest, res) => {
+    const parsed = teacherSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Data guru tidak valid.' });
+      return;
+    }
+    try {
+      const admin = requireSupabaseAdmin();
+      const id = makeId('tch');
+      let photoUrl = '';
+      if (parsed.data.photoDataUrl) {
+        const up = await uploadPrivateImage(
+          STORAGE_BUCKETS.STUDENT_PHOTOS,
+          `teacher-${id}`,
+          parsed.data.photoDataUrl,
+          'guru'
+        );
+        photoUrl = up.storageRef;
+      }
+      const ins = await admin
+        .from('teachers')
+        .insert({
+          id,
+          employee_code: parsed.data.employeeCode || id,
+          full_name: parsed.data.fullName,
+          photo_url: photoUrl,
+          identity_number: parsed.data.identityNumber,
+          position: parsed.data.position,
+          phone: parsed.data.phone,
+          email: parsed.data.email,
+          is_active: parsed.data.isActive,
+        })
+        .select('*')
+        .single();
+      assertDbOk('teachers', ins);
+
+      if (parsed.data.assignedClassIds.length > 0) {
+        await admin.from('class_teachers').upsert(
+          parsed.data.assignedClassIds.map((cid) => ({
+            class_id: cid,
+            teacher_id: id,
+            assignment_role: 'PENDAMPING',
+          }))
+        );
+      }
+
+      await appendAuditLogDb(admin, {
+        actorId: req.auth!.userId,
+        actorName: req.auth!.fullName,
+        actorRole: req.auth!.activeRole,
+        action: 'CREATE_TEACHER',
+        entityType: 'TEACHER',
+        entityId: id,
+        summary: `Data guru ditambahkan: ${parsed.data.fullName}.`,
+      });
+      res.status(201).json({
+        id,
+        employeeCode: ins.data.employee_code,
+        fullName: ins.data.full_name,
+        identityNumber: ins.data.identity_number,
+        position: ins.data.position,
+        phone: ins.data.phone,
+        email: ins.data.email,
+        assignedClassIds: parsed.data.assignedClassIds,
+        isActive: ins.data.is_active,
+        createdAt: ins.data.created_at,
+        updatedAt: ins.data.updated_at,
+      });
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Gagal menambah guru.',
+      });
+    }
+  }
+);
+
+app.put(
+  '/api/teachers/:id',
+  requireAuth,
+  requireRoles('SUPER_ADMIN', 'KEPALA_SEKOLAH'),
+  async (req: AuthedRequest, res) => {
+    const parsed = teacherSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Data guru tidak valid.' });
+      return;
+    }
+    try {
+      const admin = requireSupabaseAdmin();
+      const id = String(req.params.id);
+      const existing = await admin
+        .from('teachers')
+        .select('*')
+        .eq('id', id)
+        .maybeSingle();
+      if (existing.error || !existing.data) {
+        res.status(404).json({ error: 'Data guru tidak ditemukan.' });
+        return;
+      }
+      let photoUrl = String(existing.data.photo_url ?? '');
+      if (parsed.data.photoDataUrl) {
+        const up = await uploadPrivateImage(
+          STORAGE_BUCKETS.STUDENT_PHOTOS,
+          `teacher-${id}`,
+          parsed.data.photoDataUrl,
+          'guru'
+        );
+        photoUrl = up.storageRef;
+      }
+      const upd = await admin
+        .from('teachers')
+        .update({
+          employee_code: parsed.data.employeeCode || existing.data.employee_code,
+          full_name: parsed.data.fullName,
+          photo_url: photoUrl,
+          identity_number: parsed.data.identityNumber,
+          position: parsed.data.position,
+          phone: parsed.data.phone,
+          email: parsed.data.email,
+          is_active: parsed.data.isActive,
+        })
+        .eq('id', id)
+        .select('*')
+        .single();
+      assertDbOk('teachers', upd);
+
+      // Sync class_teachers rows
+      await admin.from('class_teachers').delete().eq('teacher_id', id);
+      if (parsed.data.assignedClassIds.length > 0) {
+        await admin.from('class_teachers').insert(
+          parsed.data.assignedClassIds.map((cid) => ({
+            class_id: cid,
+            teacher_id: id,
+            assignment_role: 'PENDAMPING',
+          }))
+        );
+      }
+
+      res.json({
+        id,
+        employeeCode: upd.data.employee_code,
+        fullName: upd.data.full_name,
+        identityNumber: upd.data.identity_number,
+        position: upd.data.position,
+        phone: upd.data.phone,
+        email: upd.data.email,
+        assignedClassIds: parsed.data.assignedClassIds,
+        isActive: upd.data.is_active,
+        createdAt: upd.data.created_at,
+        updatedAt: upd.data.updated_at,
+      });
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Gagal memperbarui guru.',
+      });
+    }
+  }
+);
+
+// =========================================================================
+// STUDENTS CRUD (STRICT canAccessStudent & canAccessClass + SUPER ADMIN DELETE)
+// =========================================================================
+const studentSchema = z.object({
+  studentNumber: z.string().trim().max(50).optional().default(''),
+  fullName: z.string().trim().min(2).max(160),
+  nickname: z.string().trim().max(60).optional().default(''),
+  birthPlace: z.string().trim().max(100).optional().default(''),
+  birthDate: z.string().trim().max(30).optional().default(''),
+  gender: z.enum(['L', 'P', '']).optional().default(''),
+  parentName: z.string().trim().max(140).optional().default(''),
+  parentPhone: z.string().trim().max(50).optional().default(''),
+  address: z.string().trim().max(400).optional().default(''),
+  classId: z.string().min(1),
+  status: z.enum(['AKTIF', 'LULUS', 'PINDAH', 'CUTI']).optional().default('AKTIF'),
+  specialNote: z.string().trim().max(400).optional().default(''),
+  photoDataUrl: z.string().optional(),
+});
+
+app.post(
+  '/api/students',
+  requireAuth,
+  requireRoles('SUPER_ADMIN', 'KEPALA_SEKOLAH', 'GURU_KELAS'),
+  async (req: AuthedRequest, res) => {
+    const parsed = studentSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Data peserta didik tidak valid.' });
+      return;
+    }
+    try {
+      const admin = requireSupabaseAdmin();
+      const { db } = await loadFullDatabase(admin);
+
+      // Verify target class access
+      if (!canAccessClass(db, req.auth!, parsed.data.classId)) {
+        res.status(403).json({
+          error: 'Anda tidak memiliki akses untuk menambah siswa pada kelas ini.',
+        });
+        return;
+      }
+
+      const id = makeId('stu');
+      let photoStorageRef = '';
+      let signedPhotoUrl: string | undefined;
+      if (parsed.data.photoDataUrl) {
+        const up = await uploadPrivateImage(
+          STORAGE_BUCKETS.STUDENT_PHOTOS,
+          id,
+          parsed.data.photoDataUrl,
+          'siswa'
+        );
+        photoStorageRef = up.storageRef;
+        signedPhotoUrl = up.signedUrl;
+      }
+
+      const classOrderNo =
+        db.students.filter((s) => s.classId === parsed.data.classId).length + 1;
+      const studentNumber =
+        parsed.data.studentNumber ||
+        `HYS-${new Date().getFullYear()}-${String(db.students.length + 1).padStart(3, '0')}`;
+      const nickname =
+        parsed.data.nickname || parsed.data.fullName.split(' ')[0] || parsed.data.fullName;
+
+      const ins = await admin
+        .from('students')
+        .insert({
+          id,
+          student_number: studentNumber,
+          class_id: parsed.data.classId,
+          parent_id: null,
+          class_order_no: classOrderNo,
+          full_name: parsed.data.fullName,
+          nickname,
+          photo_url: photoStorageRef,
+          birth_place: parsed.data.birthPlace,
+          birth_date: parsed.data.birthDate || null,
+          gender: parsed.data.gender,
+          parent_name: parsed.data.parentName,
+          parent_phone: parsed.data.parentPhone,
+          address: parsed.data.address,
+          status: parsed.data.status,
+          special_note: parsed.data.specialNote,
+        })
+        .select('*')
+        .single();
+      assertDbOk('students', ins);
+
+      const activeSem = db.semesters.find((s) => s.isActive) ?? db.semesters[0];
+      if (activeSem) {
+        await admin.from('semester_reports').insert({
+          id: makeId('rep'),
+          student_id: id,
+          class_id: parsed.data.classId,
+          semester_id: activeSem.id,
+          version: 1,
+          status: 'DRAFT',
+        });
+      }
+
+      await appendAuditLogDb(admin, {
+        actorId: req.auth!.userId,
+        actorName: req.auth!.fullName,
+        actorRole: req.auth!.activeRole,
+        action: 'CREATE_STUDENT',
+        entityType: 'STUDENT',
+        entityId: id,
+        summary: `Peserta didik ditambahkan: ${parsed.data.fullName}.`,
+      });
+
+      res.status(201).json({
+        id,
+        studentNumber,
+        classOrderNo,
+        fullName: parsed.data.fullName,
+        nickname,
+        photoUrl: signedPhotoUrl,
+        birthPlace: parsed.data.birthPlace,
+        birthDate: parsed.data.birthDate,
+        gender: parsed.data.gender,
+        parentName: parsed.data.parentName,
+        parentPhone: parsed.data.parentPhone,
+        parentId: null,
+        address: parsed.data.address,
+        classId: parsed.data.classId,
+        status: parsed.data.status,
+        specialNote: parsed.data.specialNote,
+        createdAt: ins.data.created_at,
+        updatedAt: ins.data.updated_at,
+      });
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Gagal menambah peserta didik.',
+      });
+    }
+  }
+);
+
+app.put(
+  '/api/students/:id',
+  requireAuth,
+  requireRoles('SUPER_ADMIN', 'KEPALA_SEKOLAH', 'GURU_KELAS'),
+  async (req: AuthedRequest, res) => {
+    const parsed = studentSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Data peserta didik tidak valid.' });
+      return;
+    }
+    try {
+      const admin = requireSupabaseAdmin();
+      const { db } = await loadFullDatabase(admin);
+      const student = await resolveStudentOrError(
+        db,
+        req.auth!,
+        String(req.params.id),
+        res
+      );
+      if (!student) return;
+
+      // Verify BOTH current class AND target class access
+      if (
+        !canAccessClass(db, req.auth!, student.classId) ||
+        !canAccessClass(db, req.auth!, parsed.data.classId)
+      ) {
+        res.status(403).json({
+          error: 'Anda tidak memiliki izin memindahkan atau mengubah siswa di kelas tujuan ini.',
+        });
+        return;
+      }
+
+      const rawStu = await admin
+        .from('students')
+        .select('photo_url')
+        .eq('id', student.id)
+        .single();
+      let photoStorageRef = String(rawStu.data?.photo_url ?? '');
+      let signedPhotoUrl: string | undefined;
+      if (parsed.data.photoDataUrl) {
+        const up = await uploadPrivateImage(
+          STORAGE_BUCKETS.STUDENT_PHOTOS,
+          student.id,
+          parsed.data.photoDataUrl,
+          'siswa'
+        );
+        photoStorageRef = up.storageRef;
+        signedPhotoUrl = up.signedUrl;
+      }
+
+      const upd = await admin
+        .from('students')
+        .update({
+          student_number: parsed.data.studentNumber || student.studentNumber,
+          full_name: parsed.data.fullName,
+          nickname: parsed.data.nickname || student.nickname,
+          photo_url: photoStorageRef,
+          birth_place: parsed.data.birthPlace,
+          birth_date: parsed.data.birthDate || null,
+          gender: parsed.data.gender,
+          parent_name: parsed.data.parentName,
+          parent_phone: parsed.data.parentPhone,
+          address: parsed.data.address,
+          class_id: parsed.data.classId,
+          status: parsed.data.status,
+          special_note: parsed.data.specialNote,
+        })
+        .eq('id', student.id)
+        .select('*')
+        .single();
+      assertDbOk('students', upd);
+
+      if (!signedPhotoUrl && photoStorageRef.startsWith('storage://')) {
+        signedPhotoUrl = (await createSignedUrlForRef(photoStorageRef, 3600)) ?? undefined;
+      }
+
+      await appendAuditLogDb(admin, {
+        actorId: req.auth!.userId,
+        actorName: req.auth!.fullName,
+        actorRole: req.auth!.activeRole,
+        action: 'UPDATE_STUDENT',
+        entityType: 'STUDENT',
+        entityId: student.id,
+        summary: `Data peserta didik diperbarui: ${parsed.data.fullName}.`,
+      });
+
+      res.json({
+        ...student,
+        ...parsed.data,
+        photoUrl: signedPhotoUrl,
+        updatedAt: upd.data.updated_at,
+      });
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Gagal memperbarui peserta didik.',
+      });
+    }
+  }
+);
+
+// Delete student + cascade + private Storage cleanup (SUPER_ADMIN ONLY)
+app.delete(
+  '/api/students/:id',
+  requireAuth,
+  requireRoles('SUPER_ADMIN'),
+  async (req: AuthedRequest, res) => {
+    try {
+      const admin = requireSupabaseAdmin();
+      const studentId = String(req.params.id);
+      const result = await deleteStudentAndAssets(admin, studentId);
+      await appendAuditLogDb(admin, {
+        actorId: req.auth!.userId,
+        actorName: req.auth!.fullName,
+        actorRole: req.auth!.activeRole,
+        action: 'DELETE_STUDENT',
+        entityType: 'STUDENT',
+        entityId: studentId,
+        summary: `Peserta didik dihapus permanen oleh Super Admin: ${result.studentName} (${result.deletedFiles} file Storage dibersihkan).`,
+      });
+      res.json({ ok: true, ...result });
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Gagal menghapus peserta didik.',
+      });
+    }
+  }
+);
+
+// =========================================================================
+// INDICATORS & CURRICULUM CRUD (SUPER ADMIN)
+// =========================================================================
+const indicatorSchema = z.object({
+  domainId: z.string().min(1),
+  subdomainId: z.string().min(1),
+  code: z.string().trim().min(2).max(20),
+  title: z.string().trim().min(3).max(240),
+  learningObjective: z.string().trim().max(400).optional().default(''),
+  successCriteria: z.string().trim().max(400).optional().default(''),
+  scaleType: z.enum(['UMUM', 'BTQ']),
+  isActive: z.boolean().optional().default(true),
+});
+
+app.put(
+  '/api/indicators/:id',
+  requireAuth,
+  requireRoles('SUPER_ADMIN'),
+  async (req: AuthedRequest, res) => {
+    const parsed = indicatorSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Data indikator tidak valid.' });
+      return;
+    }
+    try {
+      const admin = requireSupabaseAdmin();
+      const id = String(req.params.id);
+      const upd = await admin
+        .from('indicators')
+        .update({
+          domain_id: parsed.data.domainId,
+          subdomain_id: parsed.data.subdomainId,
+          code: parsed.data.code,
+          title: parsed.data.title,
+          learning_objective: parsed.data.learningObjective,
+          success_criteria: parsed.data.successCriteria,
+          scale_type: parsed.data.scaleType,
+          is_active: parsed.data.isActive,
+        })
+        .eq('id', id)
+        .select('*')
+        .maybeSingle();
+      assertDbOk('indicators', upd);
+      if (!upd.data) {
+        res.status(404).json({ error: 'Indikator tidak ditemukan.' });
+        return;
+      }
+      await appendAuditLogDb(admin, {
+        actorId: req.auth!.userId,
+        actorName: req.auth!.fullName,
+        actorRole: req.auth!.activeRole,
+        action: 'UPDATE_INDICATOR',
+        entityType: 'INDICATOR',
+        entityId: id,
+        summary: `Indikator diperbarui: ${parsed.data.code} — ${parsed.data.title}.`,
+      });
+      res.json(upd.data);
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Gagal memperbarui indikator.',
+      });
+    }
+  }
+);
+
+app.post(
+  '/api/indicators',
+  requireAuth,
+  requireRoles('SUPER_ADMIN'),
+  async (req: AuthedRequest, res) => {
+    const parsed = indicatorSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Data indikator baru tidak valid.' });
+      return;
+    }
+    try {
+      const admin = requireSupabaseAdmin();
+      const countRes = await admin.from('indicators').select('id', { count: 'exact' }).limit(1);
+      const id = makeId('ind');
+      const ins = await admin
+        .from('indicators')
+        .insert({
+          id,
+          domain_id: parsed.data.domainId,
+          subdomain_id: parsed.data.subdomainId,
+          code: parsed.data.code,
+          original_header: parsed.data.title.toUpperCase(),
+          source_column_index: 999,
+          title: parsed.data.title,
+          learning_objective: parsed.data.learningObjective,
+          success_criteria: parsed.data.successCriteria,
+          scale_type: parsed.data.scaleType,
+          sort_order: (countRes.count ?? 92) + 1,
+          is_active: parsed.data.isActive,
+        })
+        .select('*')
+        .single();
+      assertDbOk('indicators', ins);
+      res.status(201).json(ins.data);
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Gagal menambah indikator.',
+      });
+    }
+  }
+);
+
+// Update baseline assessment cell (STRICT canAccessStudent)
+app.put(
+  '/api/baseline-assessments',
+  requireAuth,
+  requireRoles('SUPER_ADMIN', 'KEPALA_SEKOLAH', 'GURU_KELAS', 'GURU_PENDAMPING'),
+  async (req: AuthedRequest, res) => {
+    const schema = z.object({
+      studentId: z.string().min(1),
+      semesterId: z.string().min(1),
+      indicatorId: z.string().min(1),
+      value: z.string().trim().max(40),
+    });
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Input penilaian tidak valid.' });
+      return;
+    }
+    try {
+      const admin = requireSupabaseAdmin();
+      const { db } = await loadFullDatabase(admin);
+      const student = await resolveStudentOrError(
+        db,
+        req.auth!,
+        parsed.data.studentId,
+        res
+      );
+      if (!student) return;
+
+      const indicator = db.indicators.find((i) => i.id === parsed.data.indicatorId);
+      if (!indicator) {
+        res.status(404).json({ error: 'Indikator tidak ditemukan.' });
+        return;
+      }
+      const scaleType: AssessmentScaleType = indicator.scaleType;
+      const norm =
+        scaleType === 'BTQ'
+          ? normalizeBtqValue(parsed.data.value)
+          : normalizeGeneralValue(parsed.data.value);
+      if (norm.warningFlag && parsed.data.value !== '') {
+        res.status(400).json({
+          error: `Nilai harus sesuai skala ${scaleType === 'BTQ' ? 'BTQ (MAQBUL, JAYYID, J. JIDDAN, MUMTAZ)' : 'Umum (BB, MB, BSH, BSB)'}.`,
+        });
+        return;
+      }
+
+      const existing = db.baselineAssessments.find(
+        (b) =>
+          b.studentId === student.id &&
+          b.semesterId === parsed.data.semesterId &&
+          b.indicatorId === parsed.data.indicatorId
+      );
+      const rowId = existing?.id ?? makeId('base');
+      const up = await admin
+        .from('baseline_assessments')
+        .upsert(
+          {
+            id: rowId,
+            student_id: student.id,
+            semester_id: parsed.data.semesterId,
+            indicator_id: parsed.data.indicatorId,
+            raw_value: norm.normalized,
+            normalized_value: norm.normalized,
+            scale_type: scaleType,
+            raw_btq_value: scaleType === 'BTQ' ? norm.normalized : null,
+            warning_flag: null,
+          },
+          { onConflict: 'student_id,semester_id,indicator_id' }
+        )
+        .select('*')
+        .single();
+      assertDbOk('baseline_assessments', up);
+      res.status(existing ? 200 : 201).json({
+        id: up.data.id,
+        studentId: up.data.student_id,
+        semesterId: up.data.semester_id,
+        indicatorId: up.data.indicator_id,
+        rawValue: up.data.raw_value,
+        normalizedValue: up.data.normalized_value,
+        scaleType: up.data.scale_type,
+        rawBtqValue: up.data.raw_btq_value ?? undefined,
+        updatedAt: up.data.updated_at,
+      });
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Gagal menyimpan nilai.',
+      });
+    }
+  }
+);
+
+// =========================================================================
+// DAILY REPORTS & INDICATOR OBSERVATIONS (STRICT canAccessStudent & classId)
+// =========================================================================
+const dailyReportSchema = z.object({
+  id: z.string().optional(),
+  date: z.string().min(8),
+  studentId: z.string().min(1),
+  classId: z.string().min(1),
+  semesterId: z.string().min(1),
+  attendance: z.enum(['HADIR', 'IZIN', 'SAKIT', 'ALPA']),
+  condition: z.string().max(300).optional().default(''),
+  learningActivity: z.string().max(1200).optional().default(''),
+  worshipActivity: z.string().max(800).optional().default(''),
+  socialInteraction: z.string().max(800).optional().default(''),
+  independence: z.string().max(800).optional().default(''),
+  mealStatus: z.string().max(400).optional().default(''),
+  restStatus: z.string().max(400).optional().default(''),
+  behavior: z.string().max(800).optional().default(''),
+  teacherNotes: z.string().max(1200).optional().default(''),
+  status: z.enum(['DRAFT', 'SAVED']).optional().default('SAVED'),
+});
+
+app.post(
+  '/api/daily-reports',
+  requireAuth,
+  requireRoles('SUPER_ADMIN', 'KEPALA_SEKOLAH', 'GURU_KELAS', 'GURU_PENDAMPING'),
+  async (req: AuthedRequest, res) => {
+    const parsed = dailyReportSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Data laporan harian belum lengkap.' });
+      return;
+    }
+    try {
+      const admin = requireSupabaseAdmin();
+      const { db } = await loadFullDatabase(admin);
+
+      if (parsed.data.id) {
+        const old = db.dailyReports.find((r) => r.id === parsed.data.id);
+        if (!old) {
+          res.status(404).json({ error: 'Laporan harian tidak ditemukan.' });
+          return;
+        }
+        if (
+          !canAccessStudent(db, req.auth!, old.studentId) ||
+          !canAccessClass(db, req.auth!, old.classId)
+        ) {
+          res.status(403).json({ error: 'Tidak memiliki akses mengubah laporan ini.' });
+          return;
+        }
+      }
+
+      if (
+        !canAccessStudent(db, req.auth!, parsed.data.studentId) ||
+        !canAccessClass(db, req.auth!, parsed.data.classId)
+      ) {
+        res.status(403).json({
+          error: 'Anda tidak memiliki akses pada siswa atau kelas tujuan ini.',
+        });
+        return;
+      }
+
+      const id = parsed.data.id ?? makeId('dly');
+      const row = {
+        id,
+        report_date: parsed.data.date,
+        student_id: parsed.data.studentId,
+        class_id: parsed.data.classId,
+        teacher_id: req.auth!.teacherId ?? null,
+        semester_id: parsed.data.semesterId,
+        attendance: parsed.data.attendance,
+        condition: parsed.data.condition,
+        learning_activity: parsed.data.learningActivity,
+        worship_activity: parsed.data.worshipActivity,
+        social_interaction: parsed.data.socialInteraction,
+        independence: parsed.data.independence,
+        meal_status: parsed.data.mealStatus,
+        rest_status: parsed.data.restStatus,
+        behavior: parsed.data.behavior,
+        teacher_notes: parsed.data.teacherNotes,
+        status: parsed.data.status,
+      };
+      const up = await admin.from('daily_reports').upsert(row).select('*').single();
+      assertDbOk('daily_reports', up);
+
+      if (!parsed.data.id) {
+        await appendAuditLogDb(admin, {
+          actorId: req.auth!.userId,
+          actorName: req.auth!.fullName,
+          actorRole: req.auth!.activeRole,
+          action: 'CREATE_DAILY_REPORT',
+          entityType: 'DAILY_REPORT',
+          entityId: id,
+          summary: `Laporan harian dicatat untuk siswa ${parsed.data.studentId} tanggal ${parsed.data.date}.`,
+        });
+      }
+      res.status(parsed.data.id ? 200 : 201).json({
+        ...parsed.data,
+        id,
+        teacherId: req.auth!.teacherId ?? '',
+        createdAt: up.data.created_at,
+        updatedAt: up.data.updated_at,
+      });
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Gagal menyimpan laporan harian.',
+      });
+    }
+  }
+);
+
+const observationSchema = z.object({
+  dailyReportId: z.string().nullable().optional(),
+  studentId: z.string().min(1),
+  classId: z.string().min(1),
+  semesterId: z.string().min(1),
+  indicatorId: z.string().min(1),
+  observedAt: z.string().min(8),
+  activity: z.string().trim().min(2).max(400),
+  observedBehavior: z.string().trim().min(3).max(1200),
+  assessmentValue: z.string().trim().min(2).max(30),
+  followUp: z.string().trim().max(600).optional().default(''),
+  photoDataUrl: z.string().optional(),
+});
+
+app.post(
+  '/api/observations',
+  requireAuth,
+  requireRoles('SUPER_ADMIN', 'KEPALA_SEKOLAH', 'GURU_KELAS', 'GURU_PENDAMPING'),
+  async (req: AuthedRequest, res) => {
+    const parsed = observationSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Data observasi indikator belum lengkap.' });
+      return;
+    }
+    try {
+      const admin = requireSupabaseAdmin();
+      const { db } = await loadFullDatabase(admin);
+
+      if (
+        !canAccessStudent(db, req.auth!, parsed.data.studentId) ||
+        !canAccessClass(db, req.auth!, parsed.data.classId)
+      ) {
+        res.status(403).json({
+          error: 'Anda tidak memiliki akses pada siswa atau kelas tujuan ini.',
+        });
+        return;
+      }
+
+      const indicator = db.indicators.find((i) => i.id === parsed.data.indicatorId);
+      if (!indicator) {
+        res.status(404).json({ error: 'Indikator tidak ditemukan.' });
+        return;
+      }
+      const scaleCheck =
+        indicator.scaleType === 'BTQ'
+          ? normalizeBtqValue(parsed.data.assessmentValue)
+          : normalizeGeneralValue(parsed.data.assessmentValue);
+      if (scaleCheck.warningFlag) {
+        res.status(400).json({
+          error: `Nilai harus sesuai skala ${indicator.scaleType === 'BTQ' ? 'BTQ' : 'Umum'}.`,
+        });
+        return;
+      }
+
+      const evidenceIds: string[] = [];
+      if (parsed.data.photoDataUrl) {
+        const up = await uploadPrivateImage(
+          STORAGE_BUCKETS.PORTFOLIOS,
+          parsed.data.studentId,
+          parsed.data.photoDataUrl,
+          'obs'
+        );
+        const portId = makeId('prt');
+        const portRes = await admin.from('portfolios').insert({
+          id: portId,
+          student_id: parsed.data.studentId,
+          class_id: parsed.data.classId,
+          semester_id: parsed.data.semesterId,
+          activity_date: parsed.data.observedAt.slice(0, 10),
+          category: 'Kegiatan pembelajaran',
+          title: parsed.data.activity,
+          description: parsed.data.observedBehavior,
+          file_url: up.storageRef,
+          file_mime_type: up.mimeType,
+          file_name: up.fileName,
+          indicator_id: indicator.id,
+          uploaded_by: req.auth!.userId,
+          uploaded_by_name: req.auth!.fullName,
+        });
+        assertDbOk('portfolios', portRes);
+        evidenceIds.push(portId);
+      }
+
+      const obsId = makeId('obs');
+      const obsRes = await admin
+        .from('observations')
+        .insert({
+          id: obsId,
+          daily_report_id: parsed.data.dailyReportId ?? null,
+          student_id: parsed.data.studentId,
+          class_id: parsed.data.classId,
+          semester_id: parsed.data.semesterId,
+          indicator_id: parsed.data.indicatorId,
+          observed_at: parsed.data.observedAt,
+          activity: parsed.data.activity,
+          observed_behavior: parsed.data.observedBehavior,
+          assessment_value: scaleCheck.normalized,
+          scale_type: indicator.scaleType,
+          teacher_id: req.auth!.teacherId ?? null,
+          teacher_name: req.auth!.fullName,
+          follow_up: parsed.data.followUp,
+          evidence_ids: evidenceIds,
+        })
+        .select('*')
+        .single();
+      assertDbOk('observations', obsRes);
+
+      // Keep baseline assessment in sync
+      await admin.from('baseline_assessments').upsert(
+        {
+          id: makeId('base'),
+          student_id: parsed.data.studentId,
+          semester_id: parsed.data.semesterId,
+          indicator_id: indicator.id,
+          raw_value: scaleCheck.normalized,
+          normalized_value: scaleCheck.normalized,
+          scale_type: indicator.scaleType,
+          raw_btq_value: indicator.scaleType === 'BTQ' ? scaleCheck.normalized : null,
+        },
+        { onConflict: 'student_id,semester_id,indicator_id' }
+      );
+
+      res.status(201).json({
+        id: obsId,
+        dailyReportId: parsed.data.dailyReportId ?? null,
+        studentId: parsed.data.studentId,
+        classId: parsed.data.classId,
+        semesterId: parsed.data.semesterId,
+        indicatorId: indicator.id,
+        observedAt: parsed.data.observedAt,
+        activity: parsed.data.activity,
+        observedBehavior: parsed.data.observedBehavior,
+        assessmentValue: scaleCheck.normalized,
+        scaleType: indicator.scaleType,
+        teacherId: req.auth!.teacherId ?? '',
+        teacherName: req.auth!.fullName,
+        followUp: parsed.data.followUp,
+        evidenceIds,
+        createdAt: obsRes.data.created_at,
+        updatedAt: obsRes.data.updated_at,
+      });
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Gagal menyimpan observasi.',
+      });
+    }
+  }
+);
+
+// =========================================================================
+// WEEKLY & MONTHLY REPORTS (STRICT canAccessStudent & classId)
+// =========================================================================
+app.post(
+  '/api/weekly-reports',
+  requireAuth,
+  requireRoles('SUPER_ADMIN', 'KEPALA_SEKOLAH', 'GURU_KELAS', 'GURU_PENDAMPING'),
+  async (req: AuthedRequest, res) => {
+    const schema = z.object({
+      id: z.string().optional(),
+      studentId: z.string().min(1),
+      classId: z.string().min(1),
+      semesterId: z.string().min(1),
+      weekStart: z.string().min(8),
+      weekEnd: z.string().min(8),
+      weekLabel: z.string().trim().min(2).max(100),
+      activitySummary: z.string().max(1500).default(''),
+      positiveBehavior: z.string().max(1000).default(''),
+      challenges: z.string().max(1000).default(''),
+      teacherNotes: z.string().max(1200).default(''),
+      nextWeekRecommendation: z.string().max(1200).default(''),
+      principalReviewNotes: z.string().max(1000).optional().default(''),
+      status: z.enum(['DRAFT', 'SUBMITTED', 'REVIEWED']).optional().default('DRAFT'),
+    });
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Data laporan mingguan tidak valid.' });
+      return;
+    }
+    try {
+      const admin = requireSupabaseAdmin();
+      const { db } = await loadFullDatabase(admin);
+
+      if (parsed.data.id) {
+        const old = db.weeklyReports.find((r) => r.id === parsed.data.id);
+        if (!old) {
+          res.status(404).json({ error: 'Laporan mingguan tidak ditemukan.' });
+          return;
+        }
+        if (
+          !canAccessStudent(db, req.auth!, old.studentId) ||
+          !canAccessClass(db, req.auth!, old.classId)
+        ) {
+          res.status(403).json({ error: 'Tidak memiliki akses mengubah laporan ini.' });
+          return;
+        }
+      }
+      if (
+        !canAccessStudent(db, req.auth!, parsed.data.studentId) ||
+        !canAccessClass(db, req.auth!, parsed.data.classId)
+      ) {
+        res.status(403).json({
+          error: 'Anda tidak memiliki akses pada siswa atau kelas tujuan ini.',
+        });
+        return;
+      }
+
+      const id = parsed.data.id ?? makeId('wkl');
+      const up = await admin
+        .from('weekly_reports')
+        .upsert({
+          id,
+          student_id: parsed.data.studentId,
+          class_id: parsed.data.classId,
+          semester_id: parsed.data.semesterId,
+          week_start: parsed.data.weekStart,
+          week_end: parsed.data.weekEnd,
+          week_label: parsed.data.weekLabel,
+          activity_summary: parsed.data.activitySummary,
+          positive_behavior: parsed.data.positiveBehavior,
+          challenges: parsed.data.challenges,
+          teacher_notes: parsed.data.teacherNotes,
+          next_week_recommendation: parsed.data.nextWeekRecommendation,
+          principal_review_notes: parsed.data.principalReviewNotes,
+          status: parsed.data.status,
+          created_by: req.auth!.fullName,
+        })
+        .select('*')
+        .single();
+      assertDbOk('weekly_reports', up);
+      res.status(parsed.data.id ? 200 : 201).json({
+        ...parsed.data,
+        id,
+        createdBy: req.auth!.fullName,
+        createdAt: up.data.created_at,
+        updatedAt: up.data.updated_at,
+      });
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Gagal menyimpan laporan mingguan.',
+      });
+    }
+  }
+);
+
+app.post(
+  '/api/monthly-reports',
+  requireAuth,
+  requireRoles('SUPER_ADMIN', 'KEPALA_SEKOLAH', 'GURU_KELAS'),
+  async (req: AuthedRequest, res) => {
+    const schema = z.object({
+      id: z.string().optional(),
+      studentId: z.string().min(1),
+      classId: z.string().min(1),
+      semesterId: z.string().min(1),
+      month: z.number().int().min(1).max(12),
+      year: z.number().int().min(2020).max(2100),
+      periodLabel: z.string().trim().min(2).max(100),
+      keyAchievements: z.string().max(1500).default(''),
+      focusAreas: z.string().max(1200).default(''),
+      teacherEvaluation: z.string().max(1500).default(''),
+      homeStimulationRecommendation: z.string().max(1200).default(''),
+      nextLearningPlan: z.string().max(1200).default(''),
+      status: z.enum(['DRAFT', 'SUBMITTED', 'REVIEWED']).optional().default('DRAFT'),
+    });
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Data laporan bulanan tidak valid.' });
+      return;
+    }
+    try {
+      const admin = requireSupabaseAdmin();
+      const { db } = await loadFullDatabase(admin);
+
+      if (parsed.data.id) {
+        const old = db.monthlyReports.find((r) => r.id === parsed.data.id);
+        if (!old) {
+          res.status(404).json({ error: 'Laporan bulanan tidak ditemukan.' });
+          return;
+        }
+        if (
+          !canAccessStudent(db, req.auth!, old.studentId) ||
+          !canAccessClass(db, req.auth!, old.classId)
+        ) {
+          res.status(403).json({ error: 'Tidak memiliki akses mengubah laporan ini.' });
+          return;
+        }
+      }
+      if (
+        !canAccessStudent(db, req.auth!, parsed.data.studentId) ||
+        !canAccessClass(db, req.auth!, parsed.data.classId)
+      ) {
+        res.status(403).json({
+          error: 'Anda tidak memiliki akses pada siswa atau kelas tujuan ini.',
+        });
+        return;
+      }
+
+      const id = parsed.data.id ?? makeId('mth');
+      const up = await admin
+        .from('monthly_reports')
+        .upsert(
+          {
+            id,
+            student_id: parsed.data.studentId,
+            class_id: parsed.data.classId,
+            semester_id: parsed.data.semesterId,
+            month: parsed.data.month,
+            year: parsed.data.year,
+            period_label: parsed.data.periodLabel,
+            key_achievements: parsed.data.keyAchievements,
+            focus_areas: parsed.data.focusAreas,
+            teacher_evaluation: parsed.data.teacherEvaluation,
+            home_stimulation_recommendation: parsed.data.homeStimulationRecommendation,
+            next_learning_plan: parsed.data.nextLearningPlan,
+            status: parsed.data.status,
+            created_by: req.auth!.fullName,
+          },
+          { onConflict: 'student_id,semester_id,year,month' }
+        )
+        .select('*')
+        .single();
+      assertDbOk('monthly_reports', up);
+      res.status(parsed.data.id ? 200 : 201).json({
+        ...parsed.data,
+        id: up.data.id,
+        createdBy: req.auth!.fullName,
+        createdAt: up.data.created_at,
+        updatedAt: up.data.updated_at,
+      });
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Gagal menyimpan laporan bulanan.',
+      });
+    }
+  }
+);
+
+// =========================================================================
+// SEMESTER REPORT WORKFLOW (STRICT ACCESS + PUBLISHED-ONLY FOR PARENTS)
+// =========================================================================
+app.put(
+  '/api/semester-reports/:studentId',
+  requireAuth,
+  requireRoles('SUPER_ADMIN', 'KEPALA_SEKOLAH', 'GURU_KELAS'),
+  async (req: AuthedRequest, res) => {
+    const schema = z.object({
+      semesterId: z.string().min(1),
+      narrative: z.string().max(4000).optional(),
+      homeRecommendation: z.string().max(2000).optional(),
+      domainNotes: z.record(z.string(), z.string()).optional(),
+      domainRecommendations: z.record(z.string(), z.string()).optional(),
+      transitionTo: z
+        .enum(['DRAFT', 'REVIEW_GURU', 'REVIEW_KEPSEK', 'APPROVED', 'PUBLISHED'])
+        .optional(),
+      note: z.string().max(400).optional().default(''),
+    });
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Data pembaruan raport tidak valid.' });
+      return;
+    }
+    try {
+      const admin = requireSupabaseAdmin();
+      const { db } = await loadFullDatabase(admin);
+      const student = await resolveStudentOrError(
+        db,
+        req.auth!,
+        String(req.params.studentId),
+        res
+      );
+      if (!student) return;
+      if (!canAccessClass(db, req.auth!, student.classId)) {
+        res.status(403).json({ error: 'Tidak memiliki akses ke kelas siswa ini.' });
+        return;
+      }
+
+      const now = new Date().toISOString();
+      const existing = db.semesterReports.find(
+        (r) => r.studentId === student.id && r.semesterId === parsed.data.semesterId
+      );
+      const report = existing
+        ? { ...existing }
+        : {
+            id: makeId('rep'),
+            studentId: student.id,
+            classId: student.classId,
+            semesterId: parsed.data.semesterId,
+            version: 1,
+            status: 'DRAFT' as ReportWorkflowStatus,
+            narrative: '',
+            sourceNarrativeOriginal: '',
+            homeRecommendation: '',
+            teacherId: req.auth!.teacherId ?? null,
+            principalApprovedBy: null as string | null,
+            principalApprovedAt: null as string | null,
+            publishedAt: null as string | null,
+            parentAcknowledgedAt: null as string | null,
+            parentAcknowledgedBy: null as string | null,
+            domainNotes: {} as Record<string, string>,
+            domainRecommendations: {} as Record<string, string>,
+            approvalHistory: [] as DatabasePayload['semesterReports'][number]['approvalHistory'],
+            archivedVersions: [] as DatabasePayload['semesterReports'][number]['archivedVersions'],
+            createdAt: now,
+            updatedAt: now,
+          };
+
+      if (parsed.data.narrative !== undefined) report.narrative = parsed.data.narrative;
+      if (parsed.data.homeRecommendation !== undefined)
+        report.homeRecommendation = parsed.data.homeRecommendation;
+      if (parsed.data.domainNotes) {
+        report.domainNotes = { ...report.domainNotes, ...parsed.data.domainNotes };
+      }
+      if (parsed.data.domainRecommendations) {
+        report.domainRecommendations = {
+          ...report.domainRecommendations,
+          ...parsed.data.domainRecommendations,
+        };
+      }
+
+      if (parsed.data.transitionTo && parsed.data.transitionTo !== report.status) {
+        const target: ReportWorkflowStatus = parsed.data.transitionTo;
+        if (
+          (target === 'APPROVED' || target === 'PUBLISHED') &&
+          req.auth!.activeRole !== 'SUPER_ADMIN' &&
+          req.auth!.activeRole !== 'KEPALA_SEKOLAH'
+        ) {
+          res.status(403).json({
+            error:
+              'Hanya Kepala Sekolah atau Super Admin yang dapat mengesahkan dan menerbitkan raport.',
+          });
+          return;
+        }
+        const prevStatus = report.status;
+        report.status = target;
+        if (target === 'APPROVED') {
+          report.principalApprovedBy = req.auth!.fullName;
+          report.principalApprovedAt = now;
+        }
+        if (target === 'PUBLISHED') {
+          if (!report.principalApprovedAt) {
+            report.principalApprovedBy = req.auth!.fullName;
+            report.principalApprovedAt = now;
+          }
+          report.publishedAt = now;
+          report.archivedVersions.push({
+            version: report.version,
+            publishedAt: now,
+            narrative: report.narrative,
+            homeRecommendation: report.homeRecommendation,
+            status: 'PUBLISHED',
+          });
+          report.version += 1;
+
+          await admin.from('notifications').insert({
+            id: makeId('ntf'),
+            target_role: 'ORANG_TUA',
+            student_id: student.id,
+            title: 'Raport Semester Diterbitkan',
+            message: `Raport semester untuk ${student.fullName} telah diterbitkan dan siap diunduh.`,
+            is_read: false,
+          });
+        }
+        report.approvalHistory.unshift({
+          id: makeId('hist'),
+          fromStatus: prevStatus,
+          toStatus: target,
+          actorId: req.auth!.userId,
+          actorName: req.auth!.fullName,
+          actorRole: req.auth!.activeRole,
+          note: parsed.data.note || `Status diubah dari ${prevStatus} ke ${target}.`,
+          timestamp: now,
+        });
+        await appendAuditLogDb(admin, {
+          actorId: req.auth!.userId,
+          actorName: req.auth!.fullName,
+          actorRole: req.auth!.activeRole,
+          action: `REPORT_STATUS_${target}`,
+          entityType: 'SEMESTER_REPORT',
+          entityId: report.id,
+          summary: `Raport ${student.fullName}: ${prevStatus} → ${target}.`,
+        });
+      }
+
+      const up = await admin
+        .from('semester_reports')
+        .upsert(
+          {
+            id: report.id,
+            student_id: report.studentId,
+            class_id: student.classId,
+            semester_id: report.semesterId,
+            teacher_id: report.teacherId,
+            version: report.version,
+            status: report.status,
+            narrative: report.narrative,
+            source_narrative_original: report.sourceNarrativeOriginal,
+            home_recommendation: report.homeRecommendation,
+            principal_approved_by: report.principalApprovedBy,
+            principal_approved_at: report.principalApprovedAt,
+            published_at: report.publishedAt,
+            parent_acknowledged_at: report.parentAcknowledgedAt,
+            parent_acknowledged_by: report.parentAcknowledgedBy,
+            domain_notes: report.domainNotes,
+            domain_recommendations: report.domainRecommendations,
+            approval_history: report.approvalHistory,
+            archived_versions: report.archivedVersions,
+          },
+          { onConflict: 'student_id,semester_id' }
+        )
+        .select('*')
+        .single();
+      assertDbOk('semester_reports', up);
+      report.updatedAt = String(up.data.updated_at);
+      res.json(report);
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Gagal memperbarui raport semester.',
+      });
+    }
+  }
+);
+
+app.post(
+  '/api/semester-reports/:id/acknowledge',
+  requireAuth,
+  async (req: AuthedRequest, res) => {
+    try {
+      const admin = requireSupabaseAdmin();
+      const { db } = await loadFullDatabase(admin);
+      const report = db.semesterReports.find((r) => r.id === req.params.id);
+      if (!report) {
+        res.status(404).json({ error: 'Raport tidak ditemukan.' });
+        return;
+      }
+      if (!canAccessStudent(db, req.auth!, report.studentId)) {
+        res.status(403).json({ error: 'Akses ditolak.' });
+        return;
+      }
+      if (req.auth!.activeRole === 'ORANG_TUA' && report.status !== 'PUBLISHED') {
+        res.status(403).json({
+          error: 'Raport belum diterbitkan sehingga belum dapat dikonfirmasi.',
+        });
+        return;
+      }
+      const now = new Date().toISOString();
+      const upd = await admin
+        .from('semester_reports')
+        .update({
+          parent_acknowledged_at: now,
+          parent_acknowledged_by: req.auth!.fullName,
+        })
+        .eq('id', report.id)
+        .select('*')
+        .single();
+      assertDbOk('semester_reports', upd);
+      res.json({
+        ...report,
+        parentAcknowledgedAt: now,
+        parentAcknowledgedBy: req.auth!.fullName,
+        updatedAt: upd.data.updated_at,
+      });
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Gagal mengonfirmasi raport.',
+      });
+    }
+  }
+);
+
+// =========================================================================
+// AI-ASSISTED NARRATIVE GENERATOR (NAME PLACEHOLDERS SENT TO GEMINI)
+// =========================================================================
+app.post(
+  '/api/ai/generate-narrative',
+  requireAuth,
+  requireRoles('SUPER_ADMIN', 'KEPALA_SEKOLAH', 'GURU_KELAS'),
+  async (req: AuthedRequest, res) => {
+    const schema = z.object({
+      studentId: z.string().min(1),
+      semesterId: z.string().min(1),
+    });
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Pilih peserta didik dan semester terlebih dahulu.' });
+      return;
+    }
+    try {
+      const admin = requireSupabaseAdmin();
+      const { db } = await loadFullDatabase(admin);
+      const student = await resolveStudentOrError(
+        db,
+        req.auth!,
+        parsed.data.studentId,
+        res
+      );
+      if (!student) return;
+
+      const cls = db.classes.find((c) => c.id === student.classId);
+      const sem = db.semesters.find((s) => s.id === parsed.data.semesterId);
+
+      const strengths: string[] = [];
+      const developing: string[] = [];
+      const needsSupport: string[] = [];
+      const btqSummary: string[] = [];
+
+      for (const ind of db.indicators) {
+        const base = db.baselineAssessments.find(
+          (b) =>
+            b.studentId === student.id &&
+            b.semesterId === parsed.data.semesterId &&
+            b.indicatorId === ind.id
+        );
+        if (!base || !base.normalizedValue) continue;
+        if (ind.scaleType === 'BTQ') {
+          btqSummary.push(`${ind.title}: ${base.normalizedValue}`);
+          if (base.normalizedValue === 'MAQBUL') {
+            needsSupport.push(`BTQ — ${ind.title}`);
+          }
+        } else {
+          if (base.normalizedValue === 'BSB') strengths.push(ind.title);
+          else if (base.normalizedValue === 'BSH') developing.push(ind.title);
+          else if (base.normalizedValue === 'MB' || base.normalizedValue === 'BB') {
+            needsSupport.push(`${ind.title} (${base.normalizedValue})`);
+          }
+        }
+      }
+
+      const recentObservations = db.observations
+        .filter((o) => o.studentId === student.id)
+        .slice(0, 8)
+        .map(
+          (o) =>
+            `${o.observedAt.slice(0, 10)}: ${o.activity} — ${o.observedBehavior} (${o.assessmentValue})`
+        );
+
+      const result = await generateStudentNarrative({
+        studentName: student.fullName,
+        nickname: student.nickname,
+        className: cls?.name ?? '',
+        semesterName: sem?.name ?? '',
+        strengths: strengths.slice(0, 20),
+        developing: developing.slice(0, 15),
+        needsSupport: needsSupport.slice(0, 15),
+        btqSummary,
+        recentObservations,
+        specialNote: student.specialNote,
+      });
+      res.json(result);
+    } catch (err) {
+      const message =
+        err instanceof Error ? err.message : 'Gagal menyusun narasi dari layanan AI.';
+      res.status(502).json({ error: message });
+    }
+  }
+);
+
+// =========================================================================
+// PORTFOLIO, IDP & PARENT FEEDBACK (STRICT canAccessStudent & classId)
+// =========================================================================
+app.post(
+  '/api/portfolios',
+  requireAuth,
+  requireRoles('SUPER_ADMIN', 'KEPALA_SEKOLAH', 'GURU_KELAS', 'GURU_PENDAMPING'),
+  async (req: AuthedRequest, res) => {
+    const schema = z.object({
+      studentId: z.string().min(1),
+      semesterId: z.string().min(1),
+      date: z.string().min(8),
+      category: z.enum([
+        'Kegiatan pembelajaran',
+        'Kegiatan ibadah',
+        'Aktivitas motorik',
+        'Aktivitas seni',
+        'Hasil karya',
+        'Aktivitas sosial',
+        'Kemandirian',
+        'Kegiatan luar kelas',
+      ]),
+      title: z.string().trim().min(2).max(160),
+      description: z.string().trim().max(1000).default(''),
+      indicatorId: z.string().nullable().optional(),
+      photoDataUrl: z.string().min(20),
+      fileName: z.string().max(120).optional(),
+    });
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Data portofolio atau file gambar belum lengkap.' });
+      return;
+    }
+    try {
+      const admin = requireSupabaseAdmin();
+      const { db } = await loadFullDatabase(admin);
+      const student = await resolveStudentOrError(
+        db,
+        req.auth!,
+        parsed.data.studentId,
+        res
+      );
+      if (!student) return;
+      if (!canAccessClass(db, req.auth!, student.classId)) {
+        res.status(403).json({ error: 'Tidak memiliki akses ke kelas siswa ini.' });
+        return;
+      }
+
+      const up = await uploadPrivateImage(
+        STORAGE_BUCKETS.PORTFOLIOS,
+        student.id,
+        parsed.data.photoDataUrl,
+        parsed.data.fileName ?? 'karya'
+      );
+      const id = makeId('prt');
+      const ins = await admin
+        .from('portfolios')
+        .insert({
+          id,
+          student_id: student.id,
+          class_id: student.classId,
+          semester_id: parsed.data.semesterId,
+          activity_date: parsed.data.date,
+          category: parsed.data.category,
+          title: parsed.data.title,
+          description: parsed.data.description,
+          file_url: up.storageRef,
+          file_mime_type: up.mimeType,
+          file_name: up.fileName,
+          indicator_id: parsed.data.indicatorId ?? null,
+          uploaded_by: req.auth!.userId,
+          uploaded_by_name: req.auth!.fullName,
+        })
+        .select('*')
+        .single();
+      assertDbOk('portfolios', ins);
+      res.status(201).json({
+        id,
+        studentId: student.id,
+        classId: student.classId,
+        semesterId: parsed.data.semesterId,
+        date: parsed.data.date,
+        category: parsed.data.category,
+        title: parsed.data.title,
+        description: parsed.data.description,
+        fileUrl: up.signedUrl,
+        fileMimeType: up.mimeType,
+        fileName: up.fileName,
+        indicatorId: parsed.data.indicatorId ?? null,
+        uploadedBy: req.auth!.userId,
+        uploadedByName: req.auth!.fullName,
+        createdAt: ins.data.created_at,
+      });
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Gagal mengunggah portofolio.',
+      });
+    }
+  }
+);
+
+app.post(
+  '/api/development-plans',
+  requireAuth,
+  requireRoles('SUPER_ADMIN', 'KEPALA_SEKOLAH', 'GURU_KELAS'),
+  async (req: AuthedRequest, res) => {
+    const schema = z.object({
+      id: z.string().optional(),
+      studentId: z.string().min(1),
+      semesterId: z.string().min(1),
+      strengths: z.string().max(1000).default(''),
+      priorityIndicatorIds: z.array(z.string()).default([]),
+      stimulationGoal: z.string().trim().min(3).max(1000),
+      recommendedActivities: z.string().max(1500).default(''),
+      periodStart: z.string().max(30).default(''),
+      periodEnd: z.string().max(30).default(''),
+      responsibleTeacherId: z.string().max(80).default(''),
+      evaluationResult: z.string().max(1200).default(''),
+      status: z.enum(['AKTIF', 'TERCAPAI', 'PERLU_LANJUTAN']).default('AKTIF'),
+    });
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Data rencana stimulasi individual belum valid.' });
+      return;
+    }
+    try {
+      const admin = requireSupabaseAdmin();
+      const { db } = await loadFullDatabase(admin);
+
+      if (parsed.data.id) {
+        const old = db.developmentPlans.find((p) => p.id === parsed.data.id);
+        if (!old) {
+          res.status(404).json({ error: 'Rencana stimulasi tidak ditemukan.' });
+          return;
+        }
+        if (!canAccessStudent(db, req.auth!, old.studentId)) {
+          res.status(403).json({ error: 'Tidak memiliki akses mengubah data ini.' });
+          return;
+        }
+      }
+      if (!canAccessStudent(db, req.auth!, parsed.data.studentId)) {
+        res.status(403).json({ error: 'Tidak memiliki akses ke siswa ini.' });
+        return;
+      }
+
+      const id = parsed.data.id ?? makeId('idp');
+      const up = await admin
+        .from('individual_development_plans')
+        .upsert({
+          id,
+          student_id: parsed.data.studentId,
+          semester_id: parsed.data.semesterId,
+          strengths: parsed.data.strengths,
+          priority_indicator_ids: parsed.data.priorityIndicatorIds,
+          stimulation_goal: parsed.data.stimulationGoal,
+          recommended_activities: parsed.data.recommendedActivities,
+          period_start: parsed.data.periodStart || null,
+          period_end: parsed.data.periodEnd || null,
+          responsible_teacher_id: parsed.data.responsibleTeacherId || null,
+          evaluation_result: parsed.data.evaluationResult,
+          status: parsed.data.status,
+        })
+        .select('*')
+        .single();
+      assertDbOk('individual_development_plans', up);
+      res.status(parsed.data.id ? 200 : 201).json({
+        ...parsed.data,
+        id,
+        createdAt: up.data.created_at,
+        updatedAt: up.data.updated_at,
+      });
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Gagal menyimpan rencana stimulasi.',
+      });
+    }
+  }
+);
+
+app.post('/api/parent-feedback', requireAuth, async (req: AuthedRequest, res) => {
+  const schema = z.object({
+    studentId: z.string().min(1),
+    semesterReportId: z.string().nullable().optional(),
+    message: z.string().trim().min(2).max(1500),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Tanggapan tidak boleh kosong.' });
+    return;
+  }
+  try {
+    const admin = requireSupabaseAdmin();
+    const { db } = await loadFullDatabase(admin);
+    if (!canAccessStudent(db, req.auth!, parsed.data.studentId)) {
+      res.status(403).json({
+        error: 'Anda hanya dapat mengirim tanggapan untuk anak Anda sendiri.',
+      });
+      return;
+    }
+    const id = makeId('fb');
+    const ins = await admin
+      .from('parent_feedback')
+      .insert({
+        id,
+        student_id: parsed.data.studentId,
+        semester_report_id: parsed.data.semesterReportId ?? null,
+        parent_user_id: req.auth!.userId,
+        parent_name: req.auth!.fullName,
+        message: parsed.data.message,
+      })
+      .select('*')
+      .single();
+    assertDbOk('parent_feedback', ins);
+    res.status(201).json({
+      id,
+      studentId: parsed.data.studentId,
+      semesterReportId: parsed.data.semesterReportId ?? null,
+      parentUserId: req.auth!.userId,
+      parentName: req.auth!.fullName,
+      message: parsed.data.message,
+      teacherReply: null,
+      repliedByName: null,
+      repliedAt: null,
+      createdAt: ins.data.created_at,
+    });
+  } catch (err) {
+    res.status(400).json({
+      error: err instanceof Error ? err.message : 'Gagal mengirim tanggapan.',
+    });
+  }
+});
+
+app.put(
+  '/api/parent-feedback/:id/reply',
+  requireAuth,
+  requireRoles('SUPER_ADMIN', 'KEPALA_SEKOLAH', 'GURU_KELAS'),
+  async (req: AuthedRequest, res) => {
+    const schema = z.object({ reply: z.string().trim().min(2).max(1500) });
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Balasan guru tidak boleh kosong.' });
+      return;
+    }
+    try {
+      const admin = requireSupabaseAdmin();
+      const { db } = await loadFullDatabase(admin);
+      const fb = db.parentFeedback.find((f) => f.id === req.params.id);
+      if (!fb) {
+        res.status(404).json({ error: 'Pesan tidak ditemukan.' });
+        return;
+      }
+      if (!canAccessStudent(db, req.auth!, fb.studentId)) {
+        res.status(403).json({ error: 'Tidak memiliki akses membalas pesan ini.' });
+        return;
+      }
+      const now = new Date().toISOString();
+      const upd = await admin
+        .from('parent_feedback')
+        .update({
+          teacher_reply: parsed.data.reply,
+          replied_by_name: req.auth!.fullName,
+          replied_at: now,
+        })
+        .eq('id', fb.id)
+        .select('*')
+        .single();
+      assertDbOk('parent_feedback', upd);
+      res.json({
+        ...fb,
+        teacherReply: parsed.data.reply,
+        repliedByName: req.auth!.fullName,
+        repliedAt: now,
+      });
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Gagal membalas pesan.',
+      });
+    }
+  }
+);
+
+// =========================================================================
+// EXCEL IMPORT VALIDATION + COMMIT & EXPORT (IN-MEMORY BUFFER, ZERO DISK)
+// =========================================================================
+app.post(
+  '/api/excel/validate',
+  requireAuth,
+  requireRoles('SUPER_ADMIN', 'KEPALA_SEKOLAH', 'GURU_KELAS'),
+  async (req: AuthedRequest, res) => {
+    const { base64File } = req.body as { base64File?: string };
+    if (!base64File) {
+      res.status(400).json({ error: 'File Excel atau CSV tidak ditemukan.' });
+      return;
+    }
+    try {
+      const admin = requireSupabaseAdmin();
+      const { db } = await loadFullDatabase(admin);
+      const cleanBase64 = base64File.includes(',') ? base64File.split(',')[1] : base64File;
+      const buf = Buffer.from(cleanBase64, 'base64');
+      const wb = XLSX.read(buf, { type: 'buffer' });
+      const sheetName =
+        wb.SheetNames.find((n) => n.toUpperCase() === 'ALL') ?? wb.SheetNames[0];
+      if (!sheetName) {
+        res.status(400).json({ error: 'Workbook tidak memiliki worksheet.' });
+        return;
+      }
+      const rows = XLSX.utils.sheet_to_json<Record<string, unknown>>(wb.Sheets[sheetName], {
+        defval: '',
+      });
+      const warnings: string[] = [];
+      const errors: string[] = [];
+      const previewRows: {
+        name: string;
+        status: 'BARU' | 'PERBARUI';
+        validCount: number;
+        warningCount: number;
+      }[] = [];
+
+      rows.forEach((row, idx) => {
+        const name = String(row['Nama'] ?? row['nama'] ?? '').trim();
+        if (!name) {
+          errors.push(`Baris ${idx + 2}: kolom "Nama" kosong.`);
+          return;
+        }
+        const exists = db.students.some(
+          (s) => s.fullName.toLowerCase() === name.toLowerCase()
+        );
+        let validCount = 0;
+        let warningCount = 0;
+        for (const ind of db.indicators) {
+          const val = row[ind.originalHeader];
+          if (val === undefined || String(val).trim() === '') continue;
+          const strVal = String(val).trim();
+          const check =
+            ind.scaleType === 'BTQ'
+              ? normalizeBtqValue(strVal)
+              : normalizeGeneralValue(strVal);
+          if (check.warningFlag) {
+            warningCount++;
+            if (warnings.length < 30) {
+              warnings.push(`${name} · ${ind.code}: ${check.warningFlag}`);
+            }
+          } else {
+            validCount++;
+          }
+        }
+        previewRows.push({
+          name,
+          status: exists ? 'PERBARUI' : 'BARU',
+          validCount,
+          warningCount,
+        });
+      });
+
+      res.json({
+        sheetNames: wb.SheetNames,
+        selectedSheet: sheetName,
+        totalRows: rows.length,
+        errors,
+        warnings,
+        previewRows: previewRows.slice(0, 50),
+      });
+    } catch {
+      res.status(400).json({ error: 'Gagal membaca file Excel/CSV. Pastikan format valid.' });
+    }
+  }
+);
+
+app.post(
+  '/api/excel/import',
+  requireAuth,
+  requireRoles('SUPER_ADMIN', 'KEPALA_SEKOLAH'),
+  async (req: AuthedRequest, res) => {
+    const { base64File, semesterId, defaultClassId } = req.body as {
+      base64File?: string;
+      semesterId?: string;
+      defaultClassId?: string;
+    };
+    if (!base64File) {
+      res.status(400).json({ error: 'File Excel atau CSV wajib dipilih.' });
+      return;
+    }
+    try {
+      const admin = requireSupabaseAdmin();
+      const { db } = await loadFullDatabase(admin);
+      const targetSem =
+        semesterId || db.semesters.find((s) => s.isActive)?.id || db.semesters[0]?.id;
+      const targetClass = defaultClassId || db.classes[0]?.id;
+      if (!targetSem || !targetClass) {
+        res.status(400).json({ error: 'Semester dan kelas tujuan belum tersedia.' });
+        return;
+      }
+      if (!canAccessClass(db, req.auth!, targetClass)) {
+        res.status(403).json({ error: 'Tidak memiliki akses ke kelas tujuan.' });
+        return;
+      }
+
+      const cleanBase64 = base64File.includes(',') ? base64File.split(',')[1] : base64File;
+      const buf = Buffer.from(cleanBase64, 'base64');
+      const wb = XLSX.read(buf, { type: 'buffer' });
+      const sheetName =
+        wb.SheetNames.find((n) => n.toUpperCase() === 'ALL') ?? wb.SheetNames[0];
+      const rows = XLSX.utils.sheet_to_json<Record<string, unknown>>(wb.Sheets[sheetName], {
+        defval: '',
+      });
+
+      let createdStudents = 0;
+      const baselineUpserts: Record<string, unknown>[] = [];
+
+      for (const row of rows) {
+        const name = String(row['Nama'] ?? row['nama'] ?? '').trim();
+        if (!name) continue;
+        let stu = db.students.find((s) => s.fullName.toLowerCase() === name.toLowerCase());
+        if (!stu) {
+          createdStudents++;
+          const stuId = makeId('stu');
+          const studentNumber = `HYS-${new Date().getFullYear()}-${String(db.students.length + createdStudents).padStart(3, '0')}`;
+          const orderNo =
+            db.students.filter((s) => s.classId === targetClass).length + createdStudents;
+          const insStu = await admin
+            .from('students')
+            .insert({
+              id: stuId,
+              student_number: studentNumber,
+              class_order_no: orderNo,
+              full_name: name,
+              nickname: name.split(' ')[0] ?? name,
+              class_id: targetClass,
+              status: 'AKTIF',
+              special_note: String(row['Catatan'] ?? '').trim(),
+            })
+            .select('*')
+            .single();
+          assertDbOk('students', insStu);
+          stu = {
+            id: stuId,
+            studentNumber,
+            classOrderNo: orderNo,
+            fullName: name,
+            nickname: name.split(' ')[0] ?? name,
+            birthPlace: '',
+            birthDate: '',
+            gender: '',
+            parentName: '',
+            parentPhone: '',
+            parentId: null,
+            address: '',
+            classId: targetClass,
+            status: 'AKTIF',
+            specialNote: String(row['Catatan'] ?? '').trim(),
+            createdAt: String(insStu.data.created_at),
+            updatedAt: String(insStu.data.updated_at),
+          };
+          db.students.push(stu);
+        }
+
+        for (const ind of db.indicators) {
+          const rawCell = String(row[ind.originalHeader] ?? '').trim();
+          const sumCell = ind.summaryColumnHeader
+            ? String(row[ind.summaryColumnHeader] ?? '').trim()
+            : '';
+          if (!rawCell && !sumCell) continue;
+          const candidate =
+            ind.scaleType === 'BTQ'
+              ? ind.sourceColumnIndex === 113
+                ? rawCell
+                : sumCell || rawCell
+              : rawCell;
+          const check =
+            ind.scaleType === 'BTQ'
+              ? normalizeBtqValue(candidate)
+              : normalizeGeneralValue(candidate);
+          baselineUpserts.push({
+            id: `base-${stu.id}-${ind.id}-${targetSem}`,
+            student_id: stu.id,
+            semester_id: targetSem,
+            indicator_id: ind.id,
+            raw_value: rawCell,
+            normalized_value: check.normalized,
+            scale_type: ind.scaleType,
+            raw_btq_value: ind.scaleType === 'BTQ' ? check.normalized : null,
+            warning_flag: check.warningFlag ?? null,
+          });
+        }
+
+        const narr = String(row['REKOMENDASI GURU 01'] ?? '').trim();
+        if (narr) {
+          await admin.from('semester_reports').upsert(
+            {
+              id: `rep-${stu.id}-${targetSem}`,
+              student_id: stu.id,
+              class_id: stu.classId,
+              semester_id: targetSem,
+              version: 1,
+              status: 'REVIEW_GURU',
+              narrative: narr,
+              source_narrative_original: narr,
+            },
+            { onConflict: 'student_id,semester_id' }
+          );
+        }
+      }
+
+      for (let i = 0; i < baselineUpserts.length; i += 400) {
+        const chunk = baselineUpserts.slice(i, i + 400);
+        const upRes = await admin
+          .from('baseline_assessments')
+          .upsert(chunk, { onConflict: 'student_id,semester_id,indicator_id' });
+        assertDbOk('baseline_assessments', upRes);
+      }
+
+      await appendAuditLogDb(admin, {
+        actorId: req.auth!.userId,
+        actorName: req.auth!.fullName,
+        actorRole: req.auth!.activeRole,
+        action: 'IMPORT_EXCEL',
+        entityType: 'EXCEL',
+        entityId: sheetName,
+        summary: `Impor Excel (${sheetName}): ${createdStudents} siswa baru, ${baselineUpserts.length} sel penilaian diperbarui.`,
+      });
+      res.json({
+        createdStudents,
+        updatedCells: baselineUpserts.length,
+        sheetName,
+      });
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Gagal memproses impor Excel.',
+      });
+    }
+  }
+);
+
+app.get(
+  '/api/excel/export',
+  requireAuth,
+  requireRoles('SUPER_ADMIN', 'KEPALA_SEKOLAH', 'GURU_KELAS'),
+  async (req: AuthedRequest, res) => {
+    try {
+      const admin = requireSupabaseAdmin();
+      const { db } = await loadFullDatabase(admin);
+      const allowedIds = getAccessibleStudentIds(db, req.auth!);
+      const students =
+        allowedIds === null
+          ? db.students
+          : db.students.filter((s) => allowedIds.has(s.id));
+
+      const semesterId =
+        String(req.query.semesterId ?? '') ||
+        db.semesters.find((s) => s.isActive)?.id ||
+        db.semesters[0]?.id;
+
+      const allRows = students.map((stu) => {
+        const cls = db.classes.find((c) => c.id === stu.classId);
+        const record: Record<string, string | number> = {
+          No: stu.classOrderNo,
+          Nama: stu.fullName,
+          Kelas: cls?.name ?? '',
+          Catatan: stu.specialNote,
+        };
+        for (const ind of db.indicators) {
+          const base = db.baselineAssessments.find(
+            (b) =>
+              b.studentId === stu.id &&
+              b.semesterId === semesterId &&
+              b.indicatorId === ind.id
+          );
+          record[ind.originalHeader] = base?.normalizedValue ?? '';
+        }
+        const rep = db.semesterReports.find(
+          (r) => r.studentId === stu.id && r.semesterId === semesterId
+        );
+        record['REKOMENDASI GURU 01'] = rep?.narrative ?? '';
+        return record;
+      });
+
+      const autoRows: Record<string, string>[] = [];
+      for (const stu of students) {
+        const cls = db.classes.find((c) => c.id === stu.classId);
+        for (const ind of db.indicators) {
+          const dom = db.domains.find((d) => d.id === ind.domainId);
+          const sub = db.subdomains.find((s) => s.id === ind.subdomainId);
+          const base = db.baselineAssessments.find(
+            (b) =>
+              b.studentId === stu.id &&
+              b.semesterId === semesterId &&
+              b.indicatorId === ind.id
+          );
+          autoRows.push({
+            NIS: stu.studentNumber,
+            Nama: stu.fullName,
+            Kelas: cls?.name ?? '',
+            Domain: `${dom?.code ?? ''}. ${dom?.name ?? ''}`,
+            Subdomain: sub?.name ?? '',
+            Kode_Indikator: ind.code,
+            Indikator: ind.title,
+            Jenis_Skala: ind.scaleType,
+            Nilai: base?.normalizedValue ?? '',
+          });
+        }
+      }
+
+      const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(allRows), 'ALL');
+      XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(autoRows), 'AUTO');
+      const outBuf = XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' }) as Buffer;
+
+      res.setHeader(
+        'Content-Type',
+        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+      );
+      res.setHeader(
+        'Content-Disposition',
+        'attachment; filename="Master_WebApp_Raport_Haisya.xlsx"'
+      );
+      res.send(outBuf);
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'Gagal mengekspor Excel.',
+      });
+    }
+  }
+);
+
+// Export strict Supabase SQL Migration
+app.get(
+  '/api/export/sql-schema',
+  requireAuth,
+  requireRoles('SUPER_ADMIN'),
+  (_req, res) => {
+    const sql = generatePostgresMigrationSql();
+    res.setHeader('Content-Type', 'text/sql; charset=utf-8');
+    res.setHeader(
+      'Content-Disposition',
+      'attachment; filename="001_initial_schema_rls.sql"'
+    );
+    res.send(sql);
+  }
+);
+
+// Live Supabase connection & schema readiness check
+app.get(
+  '/api/supabase/status',
+  requireAuth,
+  requireRoles('SUPER_ADMIN', 'KEPALA_SEKOLAH'),
+  async (_req, res) => {
+    try {
+      const status = await checkSupabaseStatus();
+      res.json(status);
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'Gagal memeriksa koneksi Supabase.',
+      });
+    }
+  }
+);
+
+// Obsolete local->Supabase sync endpoint (Supabase is now the sole source of truth)
+app.post(
+  '/api/supabase/sync',
+  requireAuth,
+  requireRoles('SUPER_ADMIN'),
+  (_req, res) => {
+    res.status(410).json({
+      error:
+        'Sinkronisasi dari file lokal sudah dinonaktifkan karena Supabase kini menjadi satu-satunya sumber data.',
+    });
+  }
+);
+
+export default app;

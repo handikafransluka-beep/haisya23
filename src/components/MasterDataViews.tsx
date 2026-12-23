@@ -6,6 +6,7 @@ import {
   Eye,
   AlertTriangle,
   Upload,
+  Trash2,
 } from 'lucide-react';
 import { apiRequest, fileToBase64, type WorkspaceData } from '../lib/api';
 import { BTQ_SCALE_ORDER, GENERAL_SCALE_ORDER, WORKFLOW_LABELS } from '../lib/constants';
@@ -47,6 +48,8 @@ export function StudentsView({
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<Student | null>(null);
   const [detailStudent, setDetailStudent] = useState<Student | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<Student | null>(null);
+  const [deleting, setDeleting] = useState(false);
   const [banner, setBanner] = useState<{ type: 'error' | 'success'; msg: string } | null>(null);
   const [saving, setSaving] = useState(false);
 
@@ -70,6 +73,7 @@ export function StudentsView({
     data.activeRole === 'SUPER_ADMIN' ||
     data.activeRole === 'KEPALA_SEKOLAH' ||
     data.activeRole === 'GURU_KELAS';
+  const canDelete = data.activeRole === 'SUPER_ADMIN';
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -160,6 +164,28 @@ export function StudentsView({
       setBanner({ type: 'error', msg: err instanceof Error ? err.message : 'Gagal menyimpan data.' });
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleConfirmDelete = async () => {
+    if (!deleteTarget) return;
+    setDeleting(true);
+    setBanner(null);
+    try {
+      await apiRequest(`/api/students/${deleteTarget.id}`, { method: 'DELETE' });
+      setBanner({
+        type: 'success',
+        msg: `Data peserta didik ${deleteTarget.fullName} beserta berkas terkait berhasil dihapus permanen.`,
+      });
+      setDeleteTarget(null);
+      await onRefresh();
+    } catch (err) {
+      setBanner({
+        type: 'error',
+        msg: err instanceof Error ? err.message : 'Gagal menghapus data siswa.',
+      });
+    } finally {
+      setDeleting(false);
     }
   };
 
@@ -311,6 +337,16 @@ export function StudentsView({
                               title="Edit Data"
                             >
                               <Edit2 className="w-4 h-4" />
+                            </button>
+                          )}
+                          {canDelete && (
+                            <button
+                              type="button"
+                              onClick={() => setDeleteTarget(stu)}
+                              className="p-1.5 rounded-md text-[#B91C1C] hover:bg-[#FEE2E2] cursor-pointer"
+                              title="Hapus Data Siswa (Super Admin)"
+                            >
+                              <Trash2 className="w-4 h-4" />
                             </button>
                           )}
                         </div>
@@ -493,6 +529,39 @@ export function StudentsView({
             </Button>
           </div>
         </form>
+      </Modal>
+
+      {/* Delete Student Confirmation Modal (Super Admin Only) */}
+      <Modal
+        open={Boolean(deleteTarget)}
+        title="Hapus Data Peserta Didik"
+        subtitle="Tindakan permanen khusus Super Admin."
+        onClose={() => setDeleteTarget(null)}
+      >
+        <div className="space-y-4">
+          <p className="text-sm text-[#3B4942] leading-relaxed">
+            Yakin ingin menghapus permanen data{' '}
+            <strong>{deleteTarget?.fullName}</strong> beserta seluruh nilai penilaian,
+            laporan, raport, observasi, dan foto portofolio di Storage privat?
+          </p>
+          <div className="flex justify-end gap-2 pt-3 border-t border-[#F2EBDC]">
+            <Button
+              variant="secondary"
+              type="button"
+              onClick={() => setDeleteTarget(null)}
+            >
+              Batal
+            </Button>
+            <Button
+              type="button"
+              disabled={deleting}
+              onClick={handleConfirmDelete}
+              className="bg-[#B91C1C] hover:bg-[#991B1B] text-white border-[#B91C1C]"
+            >
+              {deleting ? 'Menghapus...' : 'Hapus Permanen'}
+            </Button>
+          </div>
+        </div>
       </Modal>
 
       {/* Detail Student Profile Modal */}

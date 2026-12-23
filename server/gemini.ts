@@ -18,13 +18,59 @@ export interface NarrativeContext {
   specialNote?: string;
 }
 
+const FULL_NAME_TOKEN = '{{NAMA_LENGKAP}}';
+const NICKNAME_TOKEN = '{{NAMA_PANGGILAN}}';
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function redactNames(text: string, fullName: string, nickname: string): string {
+  let result = text;
+  const trimmedFull = fullName.trim();
+  const trimmedNick = nickname.trim();
+
+  if (trimmedFull.length >= 2) {
+    result = result.replace(
+      new RegExp(escapeRegExp(trimmedFull), 'gi'),
+      FULL_NAME_TOKEN
+    );
+  }
+  if (trimmedNick.length >= 2) {
+    result = result.replace(
+      new RegExp(`\\b${escapeRegExp(trimmedNick)}\\b`, 'gi'),
+      NICKNAME_TOKEN
+    );
+  }
+  // Also redact individual name parts (>= 3 chars) to prevent partial PII leaks in free-text notes
+  const parts = trimmedFull
+    .split(/\s+/)
+    .map((p) => p.trim())
+    .filter((p) => p.length >= 3);
+  for (const part of parts) {
+    result = result.replace(
+      new RegExp(`\\b${escapeRegExp(part)}\\b`, 'gi'),
+      NICKNAME_TOKEN
+    );
+  }
+  return result;
+}
+
+function restoreNames(text: string, fullName: string, nickname: string): string {
+  const safeNick = nickname.trim() || fullName.trim().split(/\s+/)[0] || fullName.trim();
+  const safeFull = fullName.trim() || safeNick;
+  return text
+    .replaceAll(FULL_NAME_TOKEN, safeFull)
+    .replaceAll(NICKNAME_TOKEN, safeNick);
+}
+
 export async function generateStudentNarrative(ctx: NarrativeContext): Promise<{
   narrative: string;
   homeRecommendation: string;
 }> {
   if (!process.env.GEMINI_API_KEY) {
     throw new Error(
-      'GEMINI_API_KEY belum dikonfigurasi pada Secrets server. Silakan periksa panel Settings > Secrets.'
+      'GEMINI_API_KEY belum dikonfigurasi pada environment variable server.'
     );
   }
 
@@ -37,15 +83,24 @@ ATURAN WAJIB:
 3. JANGAN memberi label negatif pada anak. Gunakan bahasa yang membangun (strength-based & growth-oriented).
 4. JANGAN hanya mengulang kode/label BB, MB, BSH, BSB, Maqbul, Jayyid, Jayyid Jiddan, atau Mumtaz secara mekanis. Terjemahkan menjadi narasi deskriptif yang mengalir dan manusiawi.
 5. Pertahankan nuansa ramah islami yang sopan dan proporsional (seperti pembuka "Masyaa Allah" atau "Alhamdulillah" dan penutup doa singkat "Baarokallahu fiik" bila sesuai).
-6. Panjang narasi 1–2 paragraf yang rapi (sekitar 90–140 kata). Panjang rekomendasi rumah 2–4 poin kalimat praktis yang langsung dapat dilakukan orang tua.`;
+6. Panjang narasi 1–2 paragraf yang rapi (sekitar 90–140 kata). Panjang rekomendasi rumah 2–4 poin kalimat praktis yang langsung dapat dilakukan orang tua.
+7. PENTING UNTUK PRIVASI: Gunakan persis token ${FULL_NAME_TOKEN} untuk nama lengkap dan ${NICKNAME_TOKEN} untuk nama panggilan. Jangan mengganti atau menghapus kurung kurawal token tersebut.`;
+
+  const safeSpecialNote = ctx.specialNote
+    ? redactNames(ctx.specialNote, ctx.studentName, ctx.nickname)
+    : '(tidak ada)';
+
+  const safeObservations = ctx.recentObservations.map((obs) =>
+    redactNames(obs, ctx.studentName, ctx.nickname)
+  );
 
   const prompt = `Susun narasi raport semester dan rekomendasi stimulasi di rumah berdasarkan DATA AKTUAL peserta didik berikut:
 
-Nama Lengkap: ${ctx.studentName}
-Nama Panggilan: ${ctx.nickname}
+Nama Lengkap: ${FULL_NAME_TOKEN}
+Nama Panggilan: ${NICKNAME_TOKEN}
 Kelas: ${ctx.className}
 Periode: ${ctx.semesterName}
-Catatan Khusus Guru: ${ctx.specialNote || '(tidak ada)'}
+Catatan Khusus Guru: ${safeSpecialNote}
 
 Indikator yang Berkembang Sangat Baik / Kekuatan Utama:
 ${ctx.strengths.length ? ctx.strengths.map((s) => `- ${s}`).join('\n') : '- (belum ada catatan)'}
@@ -60,7 +115,7 @@ Ringkasan Capaian Muatan Lokal BTQ (Skala Terpisah):
 ${ctx.btqSummary.length ? ctx.btqSummary.map((s) => `- ${s}`).join('\n') : '- (belum ada catatan BTQ)'}
 
 Catatan Observasi Harian Terbaru:
-${ctx.recentObservations.length ? ctx.recentObservations.map((s) => `- ${s}`).join('\n') : '- (belum ada observasi harian tambahan)'}`;
+${safeObservations.length ? safeObservations.map((s) => `- ${s}`).join('\n') : '- (belum ada observasi harian tambahan)'}`;
 
   const interaction = await ai.interactions.create({
     model: 'gemini-helium',
@@ -76,12 +131,12 @@ ${ctx.recentObservations.length ? ctx.recentObservations.map((s) => `- ${s}`).jo
           narrative: {
             type: 'string',
             description:
-              'Narasi perkembangan semester individual dalam Bahasa Indonesia yang hangat, objektif, dan faktual.',
+              'Narasi perkembangan semester individual dalam Bahasa Indonesia yang hangat, objektif, dan faktual, tetap menggunakan token placeholder nama.',
           },
           homeRecommendation: {
             type: 'string',
             description:
-              'Rekomendasi kegiatan stimulasi praktis di rumah yang selaras dengan kebutuhan pendampingan anak.',
+              'Rekomendasi kegiatan stimulasi praktis di rumah yang selaras dengan kebutuhan pendampingan anak, tetap menggunakan token placeholder nama.',
           },
         },
         required: ['narrative', 'homeRecommendation'],
@@ -100,8 +155,13 @@ ${ctx.recentObservations.length ? ctx.recentObservations.map((s) => `- ${s}`).jo
   if (!parsed.narrative) {
     throw new Error('Format narasi dari server AI tidak lengkap.');
   }
+
   return {
-    narrative: parsed.narrative.trim(),
-    homeRecommendation: (parsed.homeRecommendation ?? '').trim(),
+    narrative: restoreNames(parsed.narrative.trim(), ctx.studentName, ctx.nickname),
+    homeRecommendation: restoreNames(
+      (parsed.homeRecommendation ?? '').trim(),
+      ctx.studentName,
+      ctx.nickname
+    ),
   };
 }

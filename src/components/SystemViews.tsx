@@ -15,6 +15,7 @@ import {
   Plus,
   CheckCircle2,
   AlertTriangle,
+  KeyRound,
 } from 'lucide-react';
 import {
   apiRequest,
@@ -329,6 +330,8 @@ export function ExcelView({ data, activeSemesterId, onRefresh }: SystemProps) {
    ======================================================================== */
 export function UsersView({ data, onRefresh }: SystemProps) {
   const [modalOpen, setModalOpen] = useState(false);
+  const [resetTarget, setResetTarget] = useState<{ id: string; email: string; fullName: string } | null>(null);
+  const [resetPassword, setResetPassword] = useState('');
   const [banner, setBanner] = useState<{ type: 'error' | 'success'; msg: string } | null>(null);
   const [form, setForm] = useState({
     fullName: '',
@@ -341,6 +344,10 @@ export function UsersView({ data, onRefresh }: SystemProps) {
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (form.password.length < 10) {
+      setBanner({ type: 'error', msg: 'Kata sandi awal minimal 10 karakter.' });
+      return;
+    }
     try {
       await apiRequest('/api/users', {
         method: 'POST',
@@ -371,6 +378,32 @@ export function UsersView({ data, onRefresh }: SystemProps) {
       await onRefresh();
     } catch (err) {
       setBanner({ type: 'error', msg: err instanceof Error ? err.message : 'Gagal mengubah status.' });
+    }
+  };
+
+  const handleResetPassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!resetTarget) return;
+    if (resetPassword.length < 10) {
+      setBanner({ type: 'error', msg: 'Kata sandi baru minimal 10 karakter.' });
+      return;
+    }
+    try {
+      await apiRequest(`/api/users/${resetTarget.id}/reset-password`, {
+        method: 'PUT',
+        body: JSON.stringify({ newPassword: resetPassword }),
+      });
+      setBanner({
+        type: 'success',
+        msg: `Kata sandi untuk ${resetTarget.email} berhasil direset.`,
+      });
+      setResetTarget(null);
+      setResetPassword('');
+    } catch (err) {
+      setBanner({
+        type: 'error',
+        msg: err instanceof Error ? err.message : 'Gagal mereset kata sandi.',
+      });
     }
   };
 
@@ -411,13 +444,26 @@ export function UsersView({ data, onRefresh }: SystemProps) {
                   {u.isActive ? 'Aktif' : 'Nonaktif'}
                 </td>
                 <td className="px-4 py-3 text-right">
-                  <button
-                    type="button"
-                    onClick={() => handleToggle(u.id)}
-                    className="text-xs font-medium text-[#123D30] hover:underline cursor-pointer"
-                  >
-                    {u.isActive ? 'Nonaktifkan' : 'Aktifkan'}
-                  </button>
+                  <div className="inline-flex items-center gap-3">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setResetPassword('');
+                        setResetTarget({ id: u.id, email: u.email, fullName: u.fullName });
+                      }}
+                      className="inline-flex items-center gap-1 text-xs font-medium text-[#5B6860] hover:text-[#123D30] hover:underline cursor-pointer"
+                    >
+                      <KeyRound className="w-3.5 h-3.5" />
+                      <span>Reset Sandi</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleToggle(u.id)}
+                      className="text-xs font-medium text-[#123D30] hover:underline cursor-pointer"
+                    >
+                      {u.isActive ? 'Nonaktifkan' : 'Aktifkan'}
+                    </button>
+                  </div>
                 </td>
               </tr>
             ))}
@@ -445,10 +491,10 @@ export function UsersView({ data, onRefresh }: SystemProps) {
                 onChange={(e) => setForm({ ...form, email: e.target.value })}
               />
             </Field>
-            <Field label="Kata Sandi Awal" required>
+            <Field label="Kata Sandi Awal" required hint="Minimal 10 karakter.">
               <input
                 type="password"
-                minLength={6}
+                minLength={10}
                 required
                 className={inputCls}
                 value={form.password}
@@ -495,6 +541,32 @@ export function UsersView({ data, onRefresh }: SystemProps) {
           </div>
         </form>
       </Modal>
+
+      <Modal
+        open={Boolean(resetTarget)}
+        title="Reset Kata Sandi Pengguna"
+        subtitle={resetTarget ? `${resetTarget.fullName} (${resetTarget.email})` : ''}
+        onClose={() => setResetTarget(null)}
+      >
+        <form onSubmit={handleResetPassword} className="space-y-4">
+          <Field label="Kata Sandi Baru" required hint="Minimal 10 karakter.">
+            <input
+              type="password"
+              required
+              minLength={10}
+              className={inputCls}
+              value={resetPassword}
+              onChange={(e) => setResetPassword(e.target.value)}
+            />
+          </Field>
+          <div className="flex justify-end gap-2 pt-3 border-t border-[#F2EBDC]">
+            <Button variant="secondary" type="button" onClick={() => setResetTarget(null)}>
+              Batal
+            </Button>
+            <Button type="submit">Simpan Sandi Baru</Button>
+          </div>
+        </form>
+      </Modal>
     </div>
   );
 }
@@ -505,11 +577,11 @@ export function UsersView({ data, onRefresh }: SystemProps) {
 export function SettingsView({ data, onRefresh }: SystemProps) {
   const [banner, setBanner] = useState<{ type: 'error' | 'success'; msg: string } | null>(null);
   const [sbLoading, setSbLoading] = useState(false);
-  const [sbSyncing, setSbSyncing] = useState(false);
   const [sbStatus, setSbStatus] = useState<{
     configured: boolean;
+    serviceRoleConfigured: boolean;
     reachable: boolean;
-    readyForSync: boolean;
+    ready: boolean;
     projectUrl: string;
     message: string;
     tables: { table: string; exists: boolean; rowCount: number | null; error?: string }[];
@@ -541,30 +613,6 @@ export function SettingsView({ data, onRefresh }: SystemProps) {
       });
     } finally {
       setSbLoading(false);
-    }
-  };
-
-  const handleSyncSupabase = async () => {
-    setSbSyncing(true);
-    setBanner(null);
-    try {
-      const res = await apiRequest<{ syncedCounts: Record<string, number> }>(
-        '/api/supabase/sync',
-        { method: 'POST' }
-      );
-      setBanner({
-        type: 'success',
-        msg: `Sinkronisasi ke Supabase berhasil: ${res.syncedCounts.students ?? 0} siswa, ${res.syncedCounts.indicators ?? 0} indikator, ${res.syncedCounts.baseline_assessments ?? 0} nilai penilaian, dan ${res.syncedCounts.semester_reports ?? 0} raport.`,
-      });
-      await handleCheckSupabase();
-      await onRefresh();
-    } catch (err) {
-      setBanner({
-        type: 'error',
-        msg: err instanceof Error ? err.message : 'Sinkronisasi ke Supabase gagal.',
-      });
-    } finally {
-      setSbSyncing(false);
     }
   };
 
@@ -617,7 +665,7 @@ export function SettingsView({ data, onRefresh }: SystemProps) {
               Integrasi Cloud Supabase (PostgreSQL)
             </h2>
             <p className="text-xs text-[#6B766F] mt-0.5">
-              Periksa kesiapan skema tabel di proyek Supabase Anda lalu sinkronkan seluruh data peserta didik, indikator, nilai, dan narasi raport.
+              Supabase PostgreSQL, Auth, dan Storage privat kini menjadi satu-satunya sumber data aplikasi (tanpa file lokal).
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -629,15 +677,6 @@ export function SettingsView({ data, onRefresh }: SystemProps) {
             >
               {sbLoading ? 'Memeriksa...' : 'Periksa Koneksi'}
             </Button>
-            {canEdit && (
-              <Button
-                size="sm"
-                disabled={sbSyncing || !sbStatus?.readyForSync}
-                onClick={handleSyncSupabase}
-              >
-                {sbSyncing ? 'Menyinkronkan...' : 'Sinkronkan ke Supabase'}
-              </Button>
-            )}
           </div>
         </div>
 

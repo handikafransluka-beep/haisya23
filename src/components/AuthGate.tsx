@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { apiRequest, setSessionToken } from '../lib/api';
+import { supabaseClient } from '../lib/supabase';
 import type { AppUser, UserRole } from '../types';
 import { Banner, Button, Field, SafeLogo, inputCls } from './ui';
 import {
@@ -19,6 +20,7 @@ interface AuthGateProps {
   logoUrl: string;
   studentCount: number;
   indicatorCount: number;
+  configWarning?: string;
   onAuthenticated: (user: AppUser, activeRole: UserRole) => void;
   onBackToPublic?: () => void;
 }
@@ -30,10 +32,12 @@ export function AuthGate({
   logoUrl,
   studentCount,
   indicatorCount,
+  configWarning,
   onAuthenticated,
   onBackToPublic,
 }: AuthGateProps) {
   const [fullName, setFullName] = useState('');
+  const [setupToken, setSetupToken] = useState('');
   const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
@@ -44,6 +48,10 @@ export function AuthGate({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
+    if (!hasAdmin && password.length < 10) {
+      setError('Kata sandi Super Admin minimal 10 karakter.');
+      return;
+    }
     if (!hasAdmin && password !== confirmPassword) {
       setError('Konfirmasi kata sandi tidak cocok.');
       return;
@@ -53,16 +61,25 @@ export function AuthGate({
       const endpoint = hasAdmin ? '/api/auth/login' : '/api/auth/setup-admin';
       const body = hasAdmin
         ? { identifier, password }
-        : { fullName, email: identifier, password };
+        : { setupToken, fullName, email: identifier, password };
       const res = await apiRequest<{
-        token: string;
+        token: string | null;
+        refreshToken?: string | null;
         user: AppUser;
         activeRole: UserRole;
       }>(endpoint, {
         method: 'POST',
         body: JSON.stringify(body),
       });
-      setSessionToken(res.token);
+      if (res.token) {
+        setSessionToken(res.token);
+      }
+      if (supabaseClient && res.token && res.refreshToken) {
+        await supabaseClient.auth.setSession({
+          access_token: res.token,
+          refresh_token: res.refreshToken,
+        });
+      }
       onAuthenticated(res.user, res.activeRole);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Gagal masuk ke sistem.');
@@ -216,6 +233,12 @@ export function AuthGate({
                 : 'Daftarkan akun Super Admin pertama untuk mulai mengelola seluruh data lembaga.'}
             </p>
 
+            {configWarning && (
+              <div className="mt-5">
+                <Banner type="error" message={configWarning} />
+              </div>
+            )}
+
             {error && (
               <div className="mt-5">
                 <Banner type="error" message={error} onDismiss={() => setError('')} />
@@ -224,16 +247,32 @@ export function AuthGate({
 
             <form onSubmit={handleSubmit} className="mt-7 space-y-4">
               {!hasAdmin && (
-                <Field label="Nama Lengkap Administrator" required>
-                  <input
-                    type="text"
+                <>
+                  <Field
+                    label="Setup Token Server"
                     required
-                    value={fullName}
-                    onChange={(e) => setFullName(e.target.value)}
-                    placeholder="Contoh: Administrator Sekolah"
-                    className={inputCls}
-                  />
-                </Field>
+                    hint="Harus cocok dengan variabel SETUP_TOKEN di server."
+                  >
+                    <input
+                      type="password"
+                      required
+                      value={setupToken}
+                      onChange={(e) => setSetupToken(e.target.value)}
+                      placeholder="Masukkan SETUP_TOKEN"
+                      className={inputCls}
+                    />
+                  </Field>
+                  <Field label="Nama Lengkap Administrator" required>
+                    <input
+                      type="text"
+                      required
+                      value={fullName}
+                      onChange={(e) => setFullName(e.target.value)}
+                      placeholder="Contoh: Administrator Sekolah"
+                      className={inputCls}
+                    />
+                  </Field>
+                </>
               )}
 
               <Field
@@ -254,13 +293,13 @@ export function AuthGate({
               <Field
                 label="Kata Sandi"
                 required
-                hint={!hasAdmin ? 'Minimal 6 karakter.' : undefined}
+                hint={!hasAdmin ? 'Minimal 10 karakter.' : undefined}
               >
                 <input
                   type="password"
                   required
                   autoComplete="current-password"
-                  minLength={hasAdmin ? 1 : 6}
+                  minLength={hasAdmin ? 1 : 10}
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder="Masukkan kata sandi"
@@ -273,7 +312,7 @@ export function AuthGate({
                   <input
                     type="password"
                     required
-                    minLength={6}
+                    minLength={10}
                     value={confirmPassword}
                     onChange={(e) => setConfirmPassword(e.target.value)}
                     placeholder="Ulangi kata sandi"

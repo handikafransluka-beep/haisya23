@@ -21,17 +21,20 @@ import {
   Menu,
   X,
   LogOut,
+  KeyRound,
 } from 'lucide-react';
 import {
   apiRequest,
+  setPreviewRoleHeader,
   setSessionToken,
   type WorkspaceData,
 } from './lib/api';
+import { supabaseClient } from './lib/supabase';
 import { NAV_ITEMS, ROLE_LABELS } from './lib/constants';
 import type { AppUser, UserRole } from './types';
 import { AuthGate } from './components/AuthGate';
 import { PublicPortal } from './components/PublicPortal';
-import { Banner, SafeLogo } from './components/ui';
+import { Banner, Button, Field, Modal, SafeLogo, inputCls } from './components/ui';
 import { DashboardView } from './components/DashboardView';
 import {
   ClassesView,
@@ -66,6 +69,9 @@ interface BootstrapStatus {
   logoUrl: string;
   studentCount: number;
   indicatorCount: number;
+  supabaseReady?: boolean;
+  setupConfigured?: boolean;
+  configWarning?: string;
 }
 
 const NAV_ICON_MAP: Record<string, React.ComponentType<{ className?: string }>> = {
@@ -102,6 +108,13 @@ export default function App() {
   const [selectedStudentId, setSelectedStudentId] = useState<string | undefined>(undefined);
   const [activeSemesterId, setActiveSemesterId] = useState('');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [restoringSession, setRestoringSession] = useState(true);
+  const [pwdModalOpen, setPwdModalOpen] = useState(false);
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmNewPassword, setConfirmNewPassword] = useState('');
+  const [pwdMessage, setPwdMessage] = useState<{ type: 'error' | 'success'; msg: string } | null>(null);
+  const [pwdSaving, setPwdSaving] = useState(false);
   const [portalMode, setPortalMode] = useState<'public' | 'internal'>(() =>
     typeof window !== 'undefined' && window.location.pathname.startsWith('/internal')
       ? 'internal'
@@ -161,7 +174,51 @@ export default function App() {
     }
   }, []);
 
+  useEffect(() => {
+    let active = true;
+    const restoreSession = async () => {
+      if (!supabaseClient) {
+        if (active) setRestoringSession(false);
+        return;
+      }
+      try {
+        const { data } = await supabaseClient.auth.getSession();
+        if (data.session?.access_token && active) {
+          setSessionToken(data.session.access_token);
+          const me = await apiRequest<{ user: AppUser; activeRole: UserRole }>(
+            '/api/auth/me'
+          );
+          if (!active) return;
+          setUser(me.user);
+          setActiveRole(me.activeRole);
+          setPortalMode('internal');
+          await loadWorkspace();
+        }
+      } catch {
+        setSessionToken(null);
+        setPreviewRoleHeader(null);
+        await supabaseClient.auth.signOut().catch(() => {});
+      } finally {
+        if (active) setRestoringSession(false);
+      }
+    };
+    restoreSession();
+
+    const sub = supabaseClient?.auth.onAuthStateChange((_event, session) => {
+      setSessionToken(session?.access_token ?? null);
+      if (!session) {
+        setPreviewRoleHeader(null);
+      }
+    });
+
+    return () => {
+      active = false;
+      sub?.data.subscription.unsubscribe();
+    };
+  }, [loadWorkspace]);
+
   const handleAuthenticated = async (authedUser: AppUser, role: UserRole) => {
+    setPreviewRoleHeader(null);
     setUser(authedUser);
     setActiveRole(role);
     setActiveView('dashboard');
@@ -172,14 +229,13 @@ export default function App() {
   const handleSwitchRole = async (newRole: UserRole) => {
     try {
       const res = await apiRequest<{
-        token: string;
         user: AppUser;
         activeRole: UserRole;
       }>('/api/auth/switch-role', {
         method: 'POST',
         body: JSON.stringify({ role: newRole }),
       });
-      setSessionToken(res.token);
+      setPreviewRoleHeader(res.activeRole === res.user.role ? null : res.activeRole);
       setActiveRole(res.activeRole);
       await loadWorkspace();
       const allowed = NAV_ITEMS.filter((item) => item.roles.includes(res.activeRole));
@@ -191,8 +247,43 @@ export default function App() {
     }
   };
 
+  const handleChangePassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setPwdMessage(null);
+    if (newPassword.length < 10) {
+      setPwdMessage({ type: 'error', msg: 'Kata sandi baru minimal 10 karakter.' });
+      return;
+    }
+    if (newPassword !== confirmNewPassword) {
+      setPwdMessage({ type: 'error', msg: 'Konfirmasi kata sandi baru tidak cocok.' });
+      return;
+    }
+    setPwdSaving(true);
+    try {
+      await apiRequest('/api/auth/change-password', {
+        method: 'POST',
+        body: JSON.stringify({ currentPassword, newPassword }),
+      });
+      setPwdMessage({ type: 'success', msg: 'Kata sandi berhasil diperbarui.' });
+      setCurrentPassword('');
+      setNewPassword('');
+      setConfirmNewPassword('');
+    } catch (err) {
+      setPwdMessage({
+        type: 'error',
+        msg: err instanceof Error ? err.message : 'Gagal memperbarui kata sandi.',
+      });
+    } finally {
+      setPwdSaving(false);
+    }
+  };
+
   const handleLogout = async () => {
+    if (supabaseClient) {
+      await supabaseClient.auth.signOut().catch(() => {});
+    }
     setSessionToken(null);
+    setPreviewRoleHeader(null);
     setUser(null);
     setWorkspace(null);
     setActiveView('dashboard');
@@ -230,7 +321,7 @@ export default function App() {
     );
   }
 
-  if (!boot) {
+  if (!boot || restoringSession) {
     return (
       <div className="min-h-screen bg-[#F6F1E5] bg-nusantara-ivory flex items-center justify-center text-sm text-[#55635B]">
         Memuat sistem Haisya Report...
@@ -259,6 +350,7 @@ export default function App() {
         logoUrl={boot.logoUrl}
         studentCount={boot.studentCount}
         indicatorCount={boot.indicatorCount}
+        configWarning={boot.configWarning}
         onAuthenticated={handleAuthenticated}
         onBackToPublic={() => navigatePortal('public')}
       />
@@ -337,14 +429,27 @@ export default function App() {
           <div className="font-medium text-white truncate">{user.fullName}</div>
           <div className="text-[11px] text-[#B8CEC3] truncate">{user.email}</div>
         </div>
-        <button
-          type="button"
-          onClick={handleLogout}
-          className="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-lg text-xs font-medium bg-white/10 text-white hover:bg-white/20 transition-colors cursor-pointer"
-        >
-          <LogOut className="w-3.5 h-3.5" />
-          <span>Keluar</span>
-        </button>
+        <div className="grid grid-cols-2 gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              setPwdMessage(null);
+              setPwdModalOpen(true);
+            }}
+            className="flex items-center justify-center gap-1.5 px-2.5 py-2 rounded-lg text-xs font-medium bg-white/10 text-white hover:bg-white/20 transition-colors cursor-pointer"
+          >
+            <KeyRound className="w-3.5 h-3.5" />
+            <span>Ganti Sandi</span>
+          </button>
+          <button
+            type="button"
+            onClick={handleLogout}
+            className="flex items-center justify-center gap-1.5 px-2.5 py-2 rounded-lg text-xs font-medium bg-white/10 text-white hover:bg-white/20 transition-colors cursor-pointer"
+          >
+            <LogOut className="w-3.5 h-3.5" />
+            <span>Keluar</span>
+          </button>
+        </div>
       </div>
     </div>
   );
@@ -575,6 +680,64 @@ export default function App() {
           ) : null}
         </main>
       </div>
+
+      <Modal
+        open={pwdModalOpen}
+        title="Ganti Kata Sandi Akun"
+        subtitle="Gunakan kata sandi kuat minimal 10 karakter."
+        onClose={() => setPwdModalOpen(false)}
+      >
+        <form onSubmit={handleChangePassword} className="space-y-4">
+          {pwdMessage && (
+            <Banner
+              type={pwdMessage.type}
+              message={pwdMessage.msg}
+              onDismiss={() => setPwdMessage(null)}
+            />
+          )}
+          <Field label="Kata Sandi Saat Ini" required>
+            <input
+              type="password"
+              required
+              className={inputCls}
+              value={currentPassword}
+              onChange={(e) => setCurrentPassword(e.target.value)}
+            />
+          </Field>
+          <Field label="Kata Sandi Baru" required hint="Minimal 10 karakter.">
+            <input
+              type="password"
+              required
+              minLength={10}
+              className={inputCls}
+              value={newPassword}
+              onChange={(e) => setNewPassword(e.target.value)}
+            />
+          </Field>
+          <Field label="Konfirmasi Kata Sandi Baru" required>
+            <input
+              type="password"
+              required
+              minLength={10}
+              className={inputCls}
+              value={confirmNewPassword}
+              onChange={(e) => setConfirmNewPassword(e.target.value)}
+            />
+          </Field>
+          <div className="flex justify-end gap-2 pt-3 border-t border-[#F2EBDC]">
+            <Button
+              variant="secondary"
+              type="button"
+              onClick={() => setPwdModalOpen(false)}
+            >
+              Tutup
+            </Button>
+            <Button type="submit" disabled={pwdSaving}>
+              {pwdSaving ? 'Menyimpan...' : 'Perbarui Sandi'}
+            </Button>
+          </div>
+        </form>
+      </Modal>
     </div>
   );
 }

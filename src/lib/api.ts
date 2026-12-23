@@ -25,6 +25,7 @@ import type {
   UserRole,
   WeeklyReport,
 } from '../types';
+import { supabaseClient } from './supabase';
 
 export interface WorkspaceData {
   meta: {
@@ -60,14 +61,29 @@ export interface WorkspaceData {
   activeRole: UserRole;
 }
 
-// Bearer token is stored strictly in JS memory (never localStorage/sessionStorage)
 let sessionToken: string | null = null;
+let previewRoleHeader: UserRole | null = null;
 
 export function setSessionToken(token: string | null): void {
   sessionToken = token;
 }
 
 export function getSessionToken(): string | null {
+  return sessionToken;
+}
+
+export function setPreviewRoleHeader(role: UserRole | null): void {
+  previewRoleHeader = role;
+}
+
+async function resolveAccessToken(): Promise<string | null> {
+  if (supabaseClient) {
+    const { data } = await supabaseClient.auth.getSession();
+    if (data.session?.access_token) {
+      sessionToken = data.session.access_token;
+      return data.session.access_token;
+    }
+  }
   return sessionToken;
 }
 
@@ -79,8 +95,12 @@ export async function apiRequest<T>(
   if (!headers.has('Content-Type') && options.body && !(options.body instanceof FormData)) {
     headers.set('Content-Type', 'application/json');
   }
-  if (sessionToken) {
-    headers.set('Authorization', `Bearer ${sessionToken}`);
+  const token = await resolveAccessToken();
+  if (token) {
+    headers.set('Authorization', `Bearer ${token}`);
+  }
+  if (previewRoleHeader) {
+    headers.set('X-Active-Role', previewRoleHeader);
   }
   const response = await fetch(url, { ...options, headers });
   if (!response.ok) {
@@ -101,7 +121,9 @@ export async function downloadAuthenticatedFile(
   filename: string
 ): Promise<void> {
   const headers = new Headers();
-  if (sessionToken) headers.set('Authorization', `Bearer ${sessionToken}`);
+  const token = await resolveAccessToken();
+  if (token) headers.set('Authorization', `Bearer ${token}`);
+  if (previewRoleHeader) headers.set('X-Active-Role', previewRoleHeader);
   const response = await fetch(url, { headers });
   if (!response.ok) {
     let message = `Gagal mengunduh file (${response.status})`;
