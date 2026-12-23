@@ -31,14 +31,29 @@ export function getSupabaseAdminConfig() {
     process.env.VITE_SUPABASE_URL ??
     ''
   ).trim();
-  // SERVER-ONLY secret key (never exposed with VITE_ prefix)
-  const serviceRoleKey = (process.env.SUPABASE_SERVICE_ROLE_KEY ?? '').trim();
+  // SERVER-ONLY secret key (never exposed with VITE_ prefix).
+  // Supports both new SUPABASE_SECRET_KEY (sb_secret_...) and legacy SUPABASE_SERVICE_ROLE_KEY.
+  const secretKey = (process.env.SUPABASE_SECRET_KEY ?? '').trim();
+  const legacyServiceRoleKey = (process.env.SUPABASE_SERVICE_ROLE_KEY ?? '').trim();
+  const isValidServerKey = (k: string) => Boolean(k && !k.startsWith('sb_publishable_'));
+  const serviceRoleKey = isValidServerKey(secretKey)
+    ? secretKey
+    : isValidServerKey(legacyServiceRoleKey)
+    ? legacyServiceRoleKey
+    : secretKey || legacyServiceRoleKey;
   return { url, serviceRoleKey };
+}
+
+export function getSupabaseJwksUrl(): string {
+  const explicit = (process.env.SUPABASE_JWKS_URL ?? '').trim();
+  if (explicit) return explicit;
+  const { url } = getSupabasePublicConfig();
+  return url ? `${url.replace(/\/$/, '')}/auth/v1/.well-known/jwks.json` : '';
 }
 
 export function isSupabaseAdminConfigured(): boolean {
   const { url, serviceRoleKey } = getSupabaseAdminConfig();
-  return Boolean(url && serviceRoleKey);
+  return Boolean(url && serviceRoleKey && !serviceRoleKey.startsWith('sb_publishable_'));
 }
 
 let cachedAdminClient: SupabaseClient | null = null;
@@ -46,7 +61,9 @@ let cachedAdminKeyFingerprint = '';
 
 export function getSupabaseAdminClient(): SupabaseClient | null {
   const { url, serviceRoleKey } = getSupabaseAdminConfig();
-  if (!url || !serviceRoleKey) return null;
+  if (!url || !serviceRoleKey || serviceRoleKey.startsWith('sb_publishable_')) {
+    return null;
+  }
   const fingerprint = `${url}:${serviceRoleKey.slice(-8)}`;
   if (cachedAdminClient && cachedAdminKeyFingerprint === fingerprint) {
     return cachedAdminClient;

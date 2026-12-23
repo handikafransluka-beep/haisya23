@@ -26,54 +26,36 @@ interface AuthGateProps {
 }
 
 export function AuthGate({
-  hasAdmin,
   schoolName,
   schoolTagline,
   logoUrl,
   studentCount,
   indicatorCount,
-  configWarning,
   onAuthenticated,
   onBackToPublic,
 }: AuthGateProps) {
-  const [mode, setMode] = useState<'login' | 'setup'>(hasAdmin ? 'login' : 'setup');
-  const [fullName, setFullName] = useState('');
-  const [username, setUsername] = useState('admin');
-  const [setupToken, setSetupToken] = useState('');
-  const [identifier, setIdentifier] = useState('');
+  const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
-  const [confirmPassword, setConfirmPassword] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [bgFailed, setBgFailed] = useState(false);
 
-  const isSetupMode = !hasAdmin && mode === 'setup';
-
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
-    if (isSetupMode && password.length < 10) {
-      setError('Kata sandi Super Admin minimal 10 karakter.');
-      return;
-    }
-    if (isSetupMode && password !== confirmPassword) {
-      setError('Konfirmasi kata sandi tidak cocok.');
-      return;
-    }
     setLoading(true);
     try {
-      const endpoint = isSetupMode ? '/api/auth/setup-admin' : '/api/auth/login';
-      const body = isSetupMode
-        ? { setupToken, fullName, username: username.trim() || 'admin', email: identifier, password }
-        : { identifier, password };
       const res = await apiRequest<{
         token: string | null;
         refreshToken?: string | null;
         user: AppUser;
         activeRole: UserRole;
-      }>(endpoint, {
+      }>('/api/auth/login', {
         method: 'POST',
-        body: JSON.stringify(body),
+        body: JSON.stringify({
+          identifier: username.trim(),
+          password,
+        }),
       });
       if (res.token) {
         setSessionToken(res.token);
@@ -97,7 +79,6 @@ export function AuthGate({
       <div className="w-full max-w-[1160px] grid grid-cols-1 lg:grid-cols-12 items-stretch bg-white rounded-2xl border border-[#DFD6C3] overflow-hidden shadow-[0_28px_64px_-24px_rgba(18,61,48,0.28)]">
         {/* Left Editorial Brand Showcase — Modern Islamic Nusantara */}
         <div className="lg:col-span-7 bg-[#123D30] text-[#F6F1E5] relative overflow-hidden flex flex-col justify-between">
-          {/* Architectural atrium background with measured emerald scrim */}
           {!bgFailed && (
             <img
               src={NUSANTARA_IMAGES.authEditorial}
@@ -112,7 +93,6 @@ export function AuthGate({
 
           <div className="relative z-10 p-8 sm:p-12 lg:p-14 flex flex-col justify-between flex-1">
             <div>
-              {/* Brand lockup */}
               <div className="flex items-center gap-4">
                 <div className="bg-white rounded-2xl p-2 shadow-sm shrink-0 border border-[#C5A568]/30">
                   <SafeLogo
@@ -145,7 +125,6 @@ export function AuthGate({
             </div>
 
             <div className="mt-10 pt-7 border-t border-white/15 space-y-6">
-              {/* Live Data Counters */}
               <div className="grid grid-cols-3 gap-6">
                 <div>
                   <div className="font-mono text-2xl sm:text-3xl font-semibold text-[#C5A568] tabular-nums">
@@ -173,7 +152,6 @@ export function AuthGate({
                 </div>
               </div>
 
-              {/* 5 Pillars concise inline reference (zero pill enclosures) */}
               <div className="pt-4 border-t border-white/10">
                 <div className="text-[11px] text-[#DFCFA8] mb-2">
                   Lima Pilar Pendidikan Islam
@@ -212,7 +190,7 @@ export function AuthGate({
           </div>
         </div>
 
-        {/* Right Authentication Form Panel */}
+        {/* Right Authentication Form Panel — Clean Username & Password Only */}
         <div className="lg:col-span-5 p-8 sm:p-12 flex flex-col justify-center bg-white">
           <div className="max-w-sm w-full mx-auto">
             {onBackToPublic && (
@@ -225,56 +203,13 @@ export function AuthGate({
                 <span>Kembali ke Portal Publik</span>
               </button>
             )}
+
             <div className="text-xs font-semibold text-[#267451] mb-2">
-              {isSetupMode ? 'Penyiapan Pertama Sistem' : 'Portal Internal Terproteksi (/internal)'}
+              Portal Internal
             </div>
             <h2 className="font-display text-2xl sm:text-[28px] font-semibold text-[#123D30] tracking-tight">
-              {isSetupMode ? 'Buat Akun Super Admin' : 'Masuk ke Sistem'}
+              Masuk ke Sistem
             </h2>
-            <p className="mt-2 text-sm text-[#55635B] leading-relaxed">
-              {isSetupMode
-                ? 'Daftarkan akun Super Admin pertama untuk mulai mengelola seluruh data lembaga.'
-                : 'Masukkan username atau email beserta kata sandi yang terdaftar.'}
-            </p>
-
-            {!hasAdmin && (
-              <div className="mt-5 grid grid-cols-2 gap-1 p-1 bg-[#F3EDE0] rounded-lg">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMode('login');
-                    setError('');
-                  }}
-                  className={`py-1.5 text-xs font-medium rounded-md transition-colors cursor-pointer ${
-                    mode === 'login'
-                      ? 'bg-white text-[#123D30] shadow-xs'
-                      : 'text-[#55635B] hover:text-[#123D30]'
-                  }`}
-                >
-                  Masuk (Sudah Terdaftar)
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMode('setup');
-                    setError('');
-                  }}
-                  className={`py-1.5 text-xs font-medium rounded-md transition-colors cursor-pointer ${
-                    mode === 'setup'
-                      ? 'bg-white text-[#123D30] shadow-xs'
-                      : 'text-[#55635B] hover:text-[#123D30]'
-                  }`}
-                >
-                  Setup Admin Pertama
-                </button>
-              </div>
-            )}
-
-            {configWarning && (
-              <div className="mt-5">
-                <Banner type="error" message={configWarning} />
-              </div>
-            )}
 
             {error && (
               <div className="mt-5">
@@ -283,111 +218,35 @@ export function AuthGate({
             )}
 
             <form onSubmit={handleSubmit} className="mt-7 space-y-4">
-              {isSetupMode && (
-                <>
-                  <Field
-                    label="Setup Token Server"
-                    required
-                    hint="Harus cocok dengan variabel SETUP_TOKEN di server."
-                  >
-                    <input
-                      type="password"
-                      required
-                      value={setupToken}
-                      onChange={(e) => setSetupToken(e.target.value)}
-                      placeholder="Masukkan SETUP_TOKEN"
-                      className={inputCls}
-                    />
-                  </Field>
-                  <Field label="Nama Lengkap Administrator" required>
-                    <input
-                      type="text"
-                      required
-                      value={fullName}
-                      onChange={(e) => setFullName(e.target.value)}
-                      placeholder="Contoh: Administrator Sekolah"
-                      className={inputCls}
-                    />
-                  </Field>
-                  <Field
-                    label="Username Super Admin"
-                    required
-                    hint="Akses lain hanya dibuat setelah Super Admin login."
-                  >
-                    <input
-                      type="text"
-                      required
-                      minLength={3}
-                      value={username}
-                      onChange={(e) => setUsername(e.target.value)}
-                      placeholder="admin"
-                      className={inputCls}
-                    />
-                  </Field>
-                </>
-              )}
-
-              <Field
-                label={isSetupMode ? 'Alamat Email' : 'Username atau Email'}
-                required
-              >
+              <Field label="Username" required>
                 <input
-                  type={isSetupMode ? 'email' : 'text'}
+                  type="text"
                   required
                   autoComplete="username"
-                  value={identifier}
-                  onChange={(e) => setIdentifier(e.target.value)}
-                  placeholder={isSetupMode ? 'nama@sekolah.sch.id' : 'admin atau nama@sekolah.sch.id'}
+                  value={username}
+                  onChange={(e) => setUsername(e.target.value)}
+                  placeholder="admin"
                   className={inputCls}
                 />
               </Field>
 
-              <Field
-                label="Kata Sandi"
-                required
-                hint={isSetupMode ? 'Minimal 10 karakter.' : undefined}
-              >
+              <Field label="Password" required>
                 <input
                   type="password"
                   required
                   autoComplete="current-password"
-                  minLength={isSetupMode ? 10 : 1}
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  placeholder="Masukkan kata sandi"
+                  placeholder="Masukkan password"
                   className={inputCls}
                 />
               </Field>
 
-              {isSetupMode && (
-                <Field label="Konfirmasi Kata Sandi" required>
-                  <input
-                    type="password"
-                    required
-                    minLength={10}
-                    value={confirmPassword}
-                    onChange={(e) => setConfirmPassword(e.target.value)}
-                    placeholder="Ulangi kata sandi"
-                    className={inputCls}
-                  />
-                </Field>
-              )}
-
               <Button type="submit" disabled={loading} className="w-full mt-2 py-2.5">
-                <span>
-                  {loading
-                    ? 'Memverifikasi...'
-                    : isSetupMode
-                    ? 'Aktifkan & Masuk sebagai Admin'
-                    : 'Masuk ke Dashboard'}
-                </span>
+                <span>{loading ? 'Memverifikasi...' : 'Masuk'}</span>
                 <ArrowRight className="w-4 h-4" />
               </Button>
             </form>
-
-            <div className="mt-8 pt-6 border-t border-[#ECE5D4] text-xs text-[#6D756D] leading-relaxed">
-              Seluruh akses dilindungi autentikasi terenkripsi dan pemisahan data sesuai peran pengguna.
-            </div>
           </div>
         </div>
       </div>

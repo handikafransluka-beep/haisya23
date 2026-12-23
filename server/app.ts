@@ -34,6 +34,7 @@ import {
   createSignedUrlForRef,
   createSignedUrlsBatch,
   getSupabaseAdminClient,
+  getSupabaseAdminConfig,
   getSupabasePublicClient,
   isSupabaseAdminConfigured,
   requireSupabaseAdmin,
@@ -123,21 +124,14 @@ app.get('/api/auth/bootstrap-status', async (_req, res) => {
     setupConfigured: Boolean((process.env.SETUP_TOKEN ?? '').trim()),
   };
 
+  const adminCfg = getSupabaseAdminConfig();
   if (!isSupabaseAdminConfigured()) {
+    const configWarning = adminCfg.serviceRoleKey.startsWith('sb_publishable_')
+      ? 'Kunci server masih berisi Publishable Key (sb_publishable_...). Atur SUPABASE_SECRET_KEY (sb_secret_...) atau SUPABASE_SERVICE_ROLE_KEY yang valid.'
+      : 'SUPABASE_SECRET_KEY / SUPABASE_SERVICE_ROLE_KEY belum diatur di server. Silakan lengkapi environment variable dan jalankan migrasi SQL Supabase.';
     res.json({
       ...fallback,
-      configWarning:
-        'SUPABASE_SERVICE_ROLE_KEY belum diatur di server. Silakan lengkapi environment variable dan jalankan migrasi SQL Supabase.',
-    });
-    return;
-  }
-
-  const rawServiceKey = (process.env.SUPABASE_SERVICE_ROLE_KEY ?? '').trim();
-  if (rawServiceKey.startsWith('sb_publishable_')) {
-    res.json({
-      ...fallback,
-      configWarning:
-        'SUPABASE_SERVICE_ROLE_KEY saat ini masih berisi Publishable Key (sb_publishable_...). Ganti dengan Secret Key (sb_secret_...) atau legacy service_role key (eyJ...) dari Supabase → Project Settings → API Keys.',
+      configWarning,
     });
     return;
   }
@@ -170,14 +164,17 @@ app.get('/api/auth/bootstrap-status', async (_req, res) => {
         code === '42P01' ||
         code === 'PGRST205' ||
         /relation .* does not exist|could not find the table/i.test(msg);
-      const isInvalidKey = /invalid api key|jwt|unauthorized|forbidden|permission denied/i.test(
-        msg
-      );
+      const isMissingGrant =
+        code === '42501' || /permission denied for table/i.test(msg);
+      const isInvalidKey = /invalid api key|jwt|unauthorized/i.test(msg);
       let configWarning =
         'Skema Supabase belum dimigrasi. Jalankan supabase/migrations/001_initial_schema_rls.sql di SQL Editor Supabase.';
-      if (isInvalidKey) {
+      if (isMissingGrant) {
         configWarning =
-          'Kunci SUPABASE_SERVICE_ROLE_KEY ditolak oleh Supabase. Pastikan menggunakan Secret Key (sb_secret_...) atau legacy service_role key yang valid.';
+          'Hak akses tabel (GRANT) untuk service_role belum diberikan di Supabase. Jalankan perintah GRANT pada SQL Editor Supabase.';
+      } else if (isInvalidKey) {
+        configWarning =
+          'Kunci SUPABASE_SECRET_KEY / SUPABASE_SERVICE_ROLE_KEY ditolak oleh Supabase. Pastikan menggunakan Secret Key (sb_secret_...) atau legacy service_role key yang valid.';
       } else if (!isMissingTable && msg) {
         configWarning = `Koneksi Supabase bermasalah (${code || 'error'}): ${msg}`;
       }
@@ -249,7 +246,7 @@ app.post('/api/auth/setup-admin', async (req, res) => {
   if (!isSupabaseAdminConfigured()) {
     res.status(503).json({
       error:
-        'SUPABASE_SERVICE_ROLE_KEY belum dikonfigurasi di server.',
+        'SUPABASE_SECRET_KEY / SUPABASE_SERVICE_ROLE_KEY belum dikonfigurasi di server.',
     });
     return;
   }
@@ -383,7 +380,7 @@ app.post('/api/auth/login', async (req, res) => {
   if (!admin || !pub) {
     res.status(503).json({
       error:
-        'Koneksi server Supabase belum lengkap (pastikan SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, dan SUPABASE_SERVICE_ROLE_KEY sudah diatur).',
+        'Koneksi server Supabase belum lengkap (pastikan SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, dan SUPABASE_SECRET_KEY sudah diatur).',
     });
     return;
   }
