@@ -1,0 +1,200 @@
+@import "tailwindcss";
+
+@theme {
+  /* Modern Islamic Nusantara Color System */
+  --color-emerald-deep: #123D30;
+  --color-emerald-night: #0B2920;
+  --color-islamic-green: #267451;
+  --color-ivory: #F6F1E5;
+  --color-ivory-muted: #ECE5D4;
+  --color-ivory-line: #DFD6C3;
+  --color-charcoal: #1E2B25;
+  --color-gold: #C5A568;
+  --color-gold-deep: #A68649;
+  --color-gold-soft: #F3ECDD;
+  --color-terracotta: #A9684A;
+  --color-terracotta-soft: #F6EBE5;
+
+  /* Legacy alias mappings for seamless additive refinement */
+  --color-forest: #123D30;
+  --color-forest-deep: #0B2920;
+  --color-emerald-brand: #267451;
+
+  --font-sans: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-display: "Fraunces", ui-serif, Georgia, serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
+@layer base {
+  html {
+    background-color: #F6F1E5;
+    color: #1E2B25;
+    font-family: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  body {
+    margin: 0;
+    background-color: #F6F1E5;
+    color: #1E2B25;
+  }
+
+  h1, h2, h3 {
+    text-wrap: balance;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Subtle Islamic-Nusantara 8-pointed geometric lattice (dark surface) */
+.bg-nusantara-dark,
+.bg-architectural-grid {
+  background-image: url("data:image/svg+xml,%3Csvg width='72' height='72' viewBox='0 0 72 72' xmlns='http://www.w3.org/2000/svg'%3E%3Cg fill='none' stroke='%23C5A568' stroke-opacity='0.09' stroke-width='0.75'%3E%3Crect x='18' y='18' width='36' height='36'/%3E%3Crect x='18' y='18' width='36' height='36' transform='rotate(45 36 36)'/%3E%3Ccircle cx='36' cy='36' r='11'/%3E%3Cpath d='M0 36 L10 36 M62 36 L72 36 M36 0 L36 10 M36 62 L36 72'/%3E%3C/g%3E%3C/svg%3E");
+  background-size: 72px 72px;
+}
+
+/* Subtle Warm Ivory geometric texture (light canvas) */
+.bg-nusantara-ivory,
+.bg-ivory-grid {
+  background-image: url("data:image/svg+xml,%3Csvg width='80' height='80' viewBox='0 0 80 80' xmlns='http://www.w3.org/2000/svg'%3E%3Cg fill='none' stroke='%23123D30' stroke-opacity='0.038' stroke-width='0.75'%3E%3Crect x='22' y='22' width='36' height='36'/%3E%3Crect x='22' y='22' width='36' height='36' transform='rotate(45 40 40)'/%3E%3Ccircle cx='40' cy='40' r='8'/%3E%3C/g%3E%3C/svg%3E");
+  background-size: 80px 80px;
+}
+
+/* Refined single-elevation card surface */
+.card-surface {
+  background: #FFFFFF;
+  border: 1px solid #DFD6C3;
+  border-radius: 14px;
+  box-shadow: 0 1px 2px rgba(18, 61, 48, 0.035);
+}
+
+.card-elevate {
+  transition: transform 180ms cubic-bezier(0.16, 1, 0.3, 1),
+    box-shadow 180ms cubic-bezier(0.16, 1, 0.3, 1),
+    border-color 180ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.card-elevate:hover {
+  transform: translateY(-1px);
+  border-color: #C5A568;
+  box-shadow: 0 10px 26px -12px rgba(18, 61, 48, 0.14);
+}
+
+/* Custom thin scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: #CEC4AE;
+  border-radius: 3px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #B0A389;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .fade-in {
+    animation: fadeIn 200ms cubic-bezier(0.16, 1, 0.3, 1);
+  }
+  @keyframes fadeIn {
+    from {
+      opacity: 0;
+      transform: translateY(5px);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0);
+    }
+  }
+}
+
+/* Editorial A4 cover frame — Modern Islamic Nusantara gold & deep emerald double border */
+.cover-frame {
+  border: 1.5px solid #C5A568;
+  outline: 1.25px solid #123D30;
+  outline-offset: -9px;
+}
+
+/* Print-Ready A4 Portrait Semester Report */
+@page {
+  size: A4 portrait;
+  margin: 10mm;
+}
+
+@media print {
+  html, body {
+    background: #FFFFFF !important;
+    color: #1E2B25 !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  .no-print {
+    display: none !important;
+  }
+
+  .print-only {
+    display: block !important;
+  }
+
+  .print-container {
+    width: 100% !important;
+    max-width: none !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    box-shadow: none !important;
+    border: none !important;
+    background: #FFFFFF !important;
+  }
+
+  .report-page {
+    width: 190mm !important;
+    min-height: 274mm !important;
+    margin: 0 auto !important;
+    padding: 12mm !important;
+    border: none !important;
+    box-shadow: none !important;
+    page-break-after: always;
+    break-after: page;
+    background: #FFFFFF !important;
+    position: relative;
+  }
+
+  .report-page:last-child {
+    page-break-after: auto;
+    break-after: auto;
+  }
+
+  .avoid-break {
+    page-break-inside: avoid;
+    break-inside: avoid;
+  }
+
+  table {
+    page-break-inside: auto;
+  }
+
+  tr {
+    page-break-inside: avoid;
+    break-inside: avoid;
+  }
+}
+
+.report-page-preview {
+  width: 100%;
+  max-width: 794px;
+  min-height: 1122px;
+  background: #FFFFFF;
+  margin: 0 auto 28px auto;
+  padding: 46px;
+  border: 1px solid #DFD6C3;
+  box-shadow: 0 14px 36px -14px rgba(18, 61, 48, 0.16);
+  position: relative;
+}

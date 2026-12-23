@@ -1,0 +1,15 @@
+[
+  {
+    "id": "usr-superadmin-001",
+    "username": "admin",
+    "email": "admin@haisya.sch.id",
+    "fullName": "Super Admin Haisya",
+    "role": "SUPER_ADMIN",
+    "teacherId": null,
+    "parentId": null,
+    "isActive": true,
+    "passwordHash": "dac72fb0980debc9bab6c49bf03bd7fd:b3d592057c7af53882b7a2c27076d7fa7df0278a900fae8546af00864501059677813cab92ec40dc928d33f80fecfff4f4235259af5ea35808e9768f2a5a7ec8",
+    "createdAt": "2026-12-23T08:51:36.748Z",
+    "updatedAt": "2026-12-23T08:51:36.748Z"
+  }
+]

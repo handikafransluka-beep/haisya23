@@ -1,0 +1,6 @@
+{
+  "name": "Haisya Report — Child Development & Learning Report System",
+  "description": "Integrated Student Assessment, Learning Progress & Reporting Platform for Haisya Pre School.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
