@@ -10,7 +10,7 @@ import {
   NUSANTARA_IMAGES,
   NusantaraDivider,
 } from './NusantaraMotifs';
-import { ArrowRight, ShieldCheck, BookOpen, FileSpreadsheet, Award } from 'lucide-react';
+import { ArrowLeft, ArrowRight, ShieldCheck, BookOpen, FileSpreadsheet, Award } from 'lucide-react';
 
 interface AuthGateProps {
   hasAdmin: boolean;
@@ -20,6 +20,7 @@ interface AuthGateProps {
   studentCount: number;
   indicatorCount: number;
   onAuthenticated: (user: AppUser, activeRole: UserRole) => void;
+  onBackToPublic?: () => void;
 }
 
 export function AuthGate({
@@ -30,6 +31,7 @@ export function AuthGate({
   studentCount,
   indicatorCount,
   onAuthenticated,
+  onBackToPublic,
 }: AuthGateProps) {
   const [fullName, setFullName] = useState('');
   const [identifier, setIdentifier] = useState('');
@@ -192,8 +194,18 @@ export function AuthGate({
         {/* Right Authentication Form Panel */}
         <div className="lg:col-span-5 p-8 sm:p-12 flex flex-col justify-center bg-white">
           <div className="max-w-sm w-full mx-auto">
+            {onBackToPublic && (
+              <button
+                type="button"
+                onClick={onBackToPublic}
+                className="inline-flex items-center gap-1.5 text-xs font-medium text-[#55635B] hover:text-[#123D30] mb-6 cursor-pointer"
+              >
+                <ArrowLeft className="w-3.5 h-3.5" />
+                <span>Kembali ke Portal Publik</span>
+              </button>
+            )}
             <div className="text-xs font-semibold text-[#267451] mb-2">
-              {hasAdmin ? 'Portal Akademik Terintegrasi' : 'Penyiapan Pertama Sistem'}
+              {hasAdmin ? 'Portal Internal Terproteksi (/internal)' : 'Penyiapan Pertama Sistem'}
             </div>
             <h2 className="font-display text-2xl sm:text-[28px] font-semibold text-[#123D30] tracking-tight">
               {hasAdmin ? 'Masuk ke Sistem' : 'Buat Akun Super Admin'}

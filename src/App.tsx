@@ -30,6 +30,7 @@ import {
 import { NAV_ITEMS, ROLE_LABELS } from './lib/constants';
 import type { AppUser, UserRole } from './types';
 import { AuthGate } from './components/AuthGate';
+import { PublicPortal } from './components/PublicPortal';
 import { Banner, SafeLogo } from './components/ui';
 import { DashboardView } from './components/DashboardView';
 import {
@@ -101,6 +102,32 @@ export default function App() {
   const [selectedStudentId, setSelectedStudentId] = useState<string | undefined>(undefined);
   const [activeSemesterId, setActiveSemesterId] = useState('');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [portalMode, setPortalMode] = useState<'public' | 'internal'>(() =>
+    typeof window !== 'undefined' && window.location.pathname.startsWith('/internal')
+      ? 'internal'
+      : 'public'
+  );
+
+  const navigatePortal = useCallback((mode: 'public' | 'internal') => {
+    setPortalMode(mode);
+    const targetPath = mode === 'internal' ? '/internal' : '/';
+    if (typeof window !== 'undefined' && window.location.pathname !== targetPath) {
+      window.history.pushState({ portalMode: mode }, '', targetPath);
+    }
+    if (typeof window !== 'undefined') {
+      window.scrollTo({ top: 0, behavior: 'auto' });
+    }
+  }, []);
+
+  useEffect(() => {
+    const onPopState = () => {
+      setPortalMode(
+        window.location.pathname.startsWith('/internal') ? 'internal' : 'public'
+      );
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
 
   const loadBootstrap = useCallback(async () => {
     try {
@@ -138,6 +165,7 @@ export default function App() {
     setUser(authedUser);
     setActiveRole(role);
     setActiveView('dashboard');
+    navigatePortal('internal');
     await loadWorkspace();
   };
 
@@ -211,6 +239,18 @@ export default function App() {
   }
 
   if (!user) {
+    if (portalMode === 'public') {
+      return (
+        <PublicPortal
+          schoolName={boot.schoolName}
+          schoolTagline={boot.schoolTagline}
+          logoUrl={boot.logoUrl}
+          studentCount={boot.studentCount}
+          indicatorCount={boot.indicatorCount}
+          onEnterInternal={() => navigatePortal('internal')}
+        />
+      );
+    }
     return (
       <AuthGate
         hasAdmin={boot.hasAdmin}
@@ -220,6 +260,7 @@ export default function App() {
         studentCount={boot.studentCount}
         indicatorCount={boot.indicatorCount}
         onAuthenticated={handleAuthenticated}
+        onBackToPublic={() => navigatePortal('public')}
       />
     );
   }

@@ -10,6 +10,11 @@ export const NUSANTARA_IMAGES = {
   authEditorial: '/src/assets/images/nusantara_auth_editorial_1798016330265.jpg',
   characterBanner: '/src/assets/images/nusantara_character_banner_1798016330779.jpg',
   geometricTile: '/src/assets/images/nusantara_geometric_tile_1798016331876.jpg',
+  portalIbadahBtq: '/src/assets/images/portal_ibadah_btq_1798020404792.jpg',
+  portalMontessoriIlmu: '/src/assets/images/portal_montessori_ilmu_1798020406002.jpg',
+  portalPracticalLife: '/src/assets/images/portal_practical_life_1798020407018.jpg',
+  portalOutdoorMotorik: '/src/assets/images/portal_outdoor_motorik_1798020406389.jpg',
+  portalSeniNusantara: '/src/assets/images/portal_seni_nusantara_1798020408062.jpg',
 } as const;
 
 export const ISLAMIC_EDUCATION_PILLARS = [
