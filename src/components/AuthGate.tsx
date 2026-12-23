@@ -37,6 +37,7 @@ export function AuthGate({
   onBackToPublic,
 }: AuthGateProps) {
   const [fullName, setFullName] = useState('');
+  const [username, setUsername] = useState('admin');
   const [setupToken, setSetupToken] = useState('');
   const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
@@ -61,7 +62,7 @@ export function AuthGate({
       const endpoint = hasAdmin ? '/api/auth/login' : '/api/auth/setup-admin';
       const body = hasAdmin
         ? { identifier, password }
-        : { setupToken, fullName, email: identifier, password };
+        : { setupToken, fullName, username: username.trim() || 'admin', email: identifier, password };
       const res = await apiRequest<{
         token: string | null;
         refreshToken?: string | null;
@@ -269,6 +270,21 @@ export function AuthGate({
                       value={fullName}
                       onChange={(e) => setFullName(e.target.value)}
                       placeholder="Contoh: Administrator Sekolah"
+                      className={inputCls}
+                    />
+                  </Field>
+                  <Field
+                    label="Username Super Admin"
+                    required
+                    hint="Akses lain hanya dibuat setelah Super Admin login."
+                  >
+                    <input
+                      type="text"
+                      required
+                      minLength={3}
+                      value={username}
+                      onChange={(e) => setUsername(e.target.value)}
+                      placeholder="admin"
                       className={inputCls}
                     />
                   </Field>

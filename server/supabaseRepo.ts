@@ -432,8 +432,9 @@ export async function ensureMasterCatalogSeeded(admin: SupabaseClient): Promise<
       name: 'Haisya Pre School',
       tagline: 'Aku Siap Masuk Sekolah',
       logo_url: DEFAULT_SCHOOL_LOGO,
-      address: '',
-      phone: '',
+      address:
+        'Jl. Patriot No.104, RT.005/RW.002, Sudimara Pinang, Kec. Pinang, Kota Tangerang, Banten 15145.',
+      phone: '0896-3682-9238',
       email: '',
       principal_name: '',
       npsn: '',

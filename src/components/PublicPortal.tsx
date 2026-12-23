@@ -7,6 +7,13 @@ import {
   X,
   Menu,
   Maximize2,
+  MapPin,
+  Phone,
+  MessageCircle,
+  ExternalLink,
+  Copy,
+  Check,
+  Send,
 } from 'lucide-react';
 import {
   BRAND_POSITIONING,
@@ -251,6 +258,48 @@ function ResilientImage({
   );
 }
 
+const WHATSAPP_DISPLAY = '0896-3682-9238';
+const WHATSAPP_E164 = '6289636829238';
+
+const CAMPUS_LOCATIONS = [
+  {
+    id: 'pusat',
+    label: 'Kampus Pusat',
+    listingName: 'Haisya Preschool',
+    badge: 'Pusat',
+    address:
+      'Jl. Patriot No.104, RT.005/RW.002, Sudimara Pinang, Kec. Pinang, Kota Tangerang, Banten 15145.',
+    shareUrl: 'https://share.google/uW8FETAGxhyYPEw6G',
+    mapsUrl:
+      'https://www.google.com/maps/search/?api=1&query=' +
+      encodeURIComponent(
+        'Haisya Preschool Jl. Patriot No.104, RT.005/RW.002, Sudimara Pinang, Kec. Pinang, Kota Tangerang, Banten 15145'
+      ),
+    previewImage: NUSANTARA_IMAGES.campusHero,
+    previewAlt: 'Ilustrasi konsep Kampus Pusat Haisya Preschool',
+    waText:
+      'Assalamu’alaikum Haisya Pre School (Kampus Pusat - Jl. Patriot), saya ingin menanyakan informasi pendaftaran dan kunjungan.',
+  },
+  {
+    id: 'cabang',
+    label: 'Alamat Cabang',
+    listingName: 'Haisya Preschool Cabang Duta Bintaro',
+    badge: 'Cabang',
+    address:
+      'Komplek Duta Bintaro, Cluster Ubud 1, Jl. Utama Blok G9 No.18, RT.004/RW.012, Kunciran, Kec. Pinang, Kota Tangerang, Banten 15144.',
+    shareUrl: 'https://share.google/IJj13d0uJTUBQyRgi',
+    mapsUrl:
+      'https://www.google.com/maps/search/?api=1&query=' +
+      encodeURIComponent(
+        'Haisya Preschool Cabang Duta Bintaro Komplek Duta Bintaro Cluster Ubud 1 Jl. Utama Blok G9 No.18 Kunciran Tangerang 15144'
+      ),
+    previewImage: NUSANTARA_IMAGES.authEditorial,
+    previewAlt: 'Ilustrasi konsep Haisya Preschool Cabang Duta Bintaro',
+    waText:
+      'Assalamu’alaikum Haisya Pre School (Cabang Duta Bintaro - Cluster Ubud 1), saya ingin menanyakan informasi pendaftaran dan kunjungan.',
+  },
+] as const;
+
 export function PublicPortal({
   schoolName,
   schoolTagline,
@@ -262,6 +311,28 @@ export function PublicPortal({
   const [activityFilter, setActivityFilter] = useState<ActivityFilter>('ALL');
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [lightboxItem, setLightboxItem] = useState<PortfolioShowcaseItem | null>(null);
+  const [waOpen, setWaOpen] = useState(false);
+  const [waCampus, setWaCampus] = useState<'pusat' | 'cabang'>('pusat');
+  const [waMessage, setWaMessage] = useState<string>(CAMPUS_LOCATIONS[0].waText);
+  const [copiedPhone, setCopiedPhone] = useState(false);
+
+  const activeWaHref = `https://wa.me/${WHATSAPP_E164}?text=${encodeURIComponent(waMessage)}`;
+
+  const handleSelectWaCampus = (campusId: 'pusat' | 'cabang') => {
+    setWaCampus(campusId);
+    const found = CAMPUS_LOCATIONS.find((c) => c.id === campusId);
+    if (found) setWaMessage(found.waText);
+  };
+
+  const handleCopyPhone = async () => {
+    try {
+      await navigator.clipboard.writeText(WHATSAPP_DISPLAY);
+      setCopiedPhone(true);
+      setTimeout(() => setCopiedPhone(false), 2000);
+    } catch {
+      // Clipboard API may be unavailable in restricted contexts
+    }
+  };
 
   const filteredActivities = useMemo(() => {
     if (activityFilter === 'ALL') return DAILY_ACTIVITIES;
@@ -325,6 +396,13 @@ export function PublicPortal({
             >
               Portofolio
             </button>
+            <button
+              type="button"
+              onClick={() => scrollToSection('kontak')}
+              className="hover:text-[#123D30] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              Kontak
+            </button>
           </nav>
 
           {/* Zone 3: 1 primary action → Dedicated Internal Portal */}
@@ -378,6 +456,13 @@ export function PublicPortal({
               className="text-left py-1.5"
             >
               Portofolio
+            </button>
+            <button
+              type="button"
+              onClick={() => scrollToSection('kontak')}
+              className="text-left py-1.5"
+            >
+              Kontak &amp; Lokasi
             </button>
           </div>
         )}
@@ -677,7 +762,7 @@ export function PublicPortal({
                   Portofolio Pembelajaran Nusantara
                 </h2>
                 <p className="mt-2.5 text-sm text-[#55635B] leading-relaxed">
-                  Cuplikan ruang dan media belajar aktual di Haisya Pre School. Demi privasi anak, portofolio individual peserta didik hanya dapat diakses orang tua dan guru melalui Portal Internal.
+                  Ilustrasi suasana dan konsep ruang belajar Haisya Pre School. Untuk foto dokumentasi asli dan ulasan terbaru, silakan kunjungi profil Google Kampus Pusat maupun Cabang di bagian lokasi. Demi privasi anak, portofolio individual peserta didik hanya dapat diakses melalui Portal Internal.
                 </p>
               </div>
               <div className="text-xs text-[#7A7465] whitespace-nowrap">
@@ -714,6 +799,149 @@ export function PublicPortal({
                     </p>
                   </div>
                 </button>
+              ))}
+            </div>
+          </div>
+        </section>
+
+        {/* ----------------------------------------------------------------
+            SECTION 5B: LOKASI KAMPUS & KONTAK RESMI (PUSAT, CABANG & WA)
+            ---------------------------------------------------------------- */}
+        <section
+          id="kontak"
+          className="py-16 sm:py-24 bg-[#F6F1E5] bg-nusantara-ivory border-t border-[#DFD6C3]"
+        >
+          <div className="max-w-[1280px] mx-auto px-5 sm:px-8">
+            <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-6 mb-10">
+              <div className="max-w-2xl">
+                <div className="text-xs font-semibold text-[#267451]">
+                  Kunjungan &amp; Layanan Informasi
+                </div>
+                <h2 className="mt-2 font-display text-2xl sm:text-4xl font-semibold text-[#123D30] leading-tight">
+                  Lokasi Kampus &amp; Kontak WhatsApp
+                </h2>
+                <p className="mt-2.5 text-sm text-[#55635B] leading-relaxed">
+                  Silakan hubungi kami untuk jadwal kunjungan sekolah, informasi program, dan konsultasi pendaftaran di Kampus Pusat maupun Cabang.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-3 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    handleSelectWaCampus('pusat');
+                    setWaOpen(true);
+                  }}
+                  className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-[#1F7A4D] text-white text-xs sm:text-sm font-semibold hover:bg-[#175F3B] transition-colors cursor-pointer"
+                >
+                  <MessageCircle className="w-4 h-4" />
+                  <span>WhatsApp: {WHATSAPP_DISPLAY}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleCopyPhone}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-lg border border-[#C9C0AA] bg-white text-[#123D30] text-xs font-medium hover:bg-[#EFE9DC] transition-colors cursor-pointer"
+                >
+                  {copiedPhone ? (
+                    <>
+                      <Check className="w-3.5 h-3.5 text-[#1F7A4D]" />
+                      <span>Tersalin</span>
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="w-3.5 h-3.5" />
+                      <span>Salin Nomor</span>
+                    </>
+                  )}
+                </button>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+              {CAMPUS_LOCATIONS.map((campus) => (
+                <div
+                  key={campus.id}
+                  className="bg-white rounded-2xl border border-[#DFD6C3] overflow-hidden flex flex-col justify-between"
+                >
+                  <div className="relative h-52 bg-[#123D30] overflow-hidden">
+                    <ResilientImage
+                      src={campus.previewImage}
+                      alt={campus.previewAlt}
+                      className="w-full h-full object-cover"
+                    />
+                    <div className="absolute inset-0 bg-gradient-to-t from-[#0B2920]/85 via-[#0B2920]/25 to-transparent" />
+                    <div className="absolute bottom-3.5 left-5 right-5 flex items-end justify-between gap-3">
+                      <div className="min-w-0">
+                        <div className="text-[11px] font-medium text-[#E6D4AA]">
+                          {campus.badge} · Profil Resmi Google
+                        </div>
+                        <div className="font-display text-lg font-semibold text-white truncate">
+                          {campus.listingName}
+                        </div>
+                      </div>
+                      <a
+                        href={campus.shareUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/95 text-[#123D30] text-[11px] font-semibold hover:bg-white transition-colors whitespace-nowrap shrink-0"
+                      >
+                        <ExternalLink className="w-3 h-3" />
+                        <span>Foto &amp; Ulasan</span>
+                      </a>
+                    </div>
+                  </div>
+
+                  <div className="p-6 sm:p-7 flex-1 flex flex-col justify-between gap-6">
+                    <div>
+                      <div className="flex items-center justify-between gap-3">
+                        <div className="inline-flex items-center gap-2 text-xs font-semibold text-[#267451]">
+                          <MapPin className="w-4 h-4 text-[#A68649] shrink-0" />
+                          <span>{campus.label}</span>
+                        </div>
+                        <span className="font-mono text-xs text-[#647068] tabular-nums">
+                          {WHATSAPP_DISPLAY}
+                        </span>
+                      </div>
+                      <p className="mt-2.5 text-sm text-[#45534B] leading-relaxed">
+                        {campus.address}
+                      </p>
+                      <p className="mt-2 text-[11px] text-[#7A7465]">
+                        Visual di atas merupakan ilustrasi konsep. Foto asli gedung &amp; kegiatan tersedia di tautan profil Google di bawah.
+                      </p>
+                    </div>
+
+                    <div className="pt-4 border-t border-[#ECE5D4] flex flex-wrap items-center gap-2.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          handleSelectWaCampus(campus.id);
+                          setWaOpen(true);
+                        }}
+                        className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#123D30] text-white text-xs font-medium hover:bg-[#0B2920] transition-colors cursor-pointer"
+                      >
+                        <MessageCircle className="w-3.5 h-3.5 text-[#E6D4AA]" />
+                        <span>Chat {campus.badge}</span>
+                      </button>
+                      <a
+                        href={campus.shareUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-[#C5A568] bg-[#FAF7F0] text-[#123D30] text-xs font-semibold hover:bg-[#F1EAD9] transition-colors"
+                      >
+                        <ExternalLink className="w-3.5 h-3.5 text-[#A68649]" />
+                        <span>Profil Google {campus.badge}</span>
+                      </a>
+                      <a
+                        href={campus.mapsUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-[#D4CBB7] text-[#45534B] text-xs font-medium hover:bg-[#F6F1E5] transition-colors"
+                      >
+                        <MapPin className="w-3.5 h-3.5" />
+                        <span>Maps</span>
+                      </a>
+                    </div>
+                  </div>
+                </div>
               ))}
             </div>
           </div>
@@ -823,40 +1051,37 @@ export function PublicPortal({
           </div>
 
           <div className="md:col-span-4">
-            <div className="text-xs font-semibold text-white mb-3">Navigasi Portal Publik</div>
-            <div className="grid grid-cols-2 gap-y-2 text-xs">
-              <button
-                type="button"
-                onClick={() => scrollToSection('latar-belakang')}
-                className="text-left hover:text-white cursor-pointer"
-              >
-                Latar Belakang
-              </button>
-              <button
-                type="button"
-                onClick={() => scrollToSection('pilar')}
-                className="text-left hover:text-white cursor-pointer"
-              >
-                Lima Pilar
-              </button>
-              <button
-                type="button"
-                onClick={() => scrollToSection('aktivitas')}
-                className="text-left hover:text-white cursor-pointer"
-              >
-                Aktivitas Harian
-              </button>
-              <button
-                type="button"
-                onClick={() => scrollToSection('portofolio')}
-                className="text-left hover:text-white cursor-pointer"
-              >
-                Portofolio Program
-              </button>
+            <div className="text-xs font-semibold text-white mb-3">Alamat Kampus</div>
+            <div className="space-y-3 text-xs text-[#B6C8BE] leading-relaxed">
+              {CAMPUS_LOCATIONS.map((campus) => (
+                <div key={campus.id}>
+                  <a
+                    href={campus.shareUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 font-medium text-[#E6D4AA] hover:underline"
+                  >
+                    <span>{campus.label} ({campus.listingName})</span>
+                    <ExternalLink className="w-3 h-3" />
+                  </a>
+                  <div>{campus.address}</div>
+                </div>
+              ))}
             </div>
           </div>
 
           <div className="md:col-span-3 md:text-right flex flex-col md:items-end justify-between gap-4">
+            <div>
+              <div className="text-xs font-semibold text-white mb-2">Kontak WhatsApp</div>
+              <button
+                type="button"
+                onClick={() => setWaOpen(true)}
+                className="inline-flex items-center gap-1.5 text-xs font-medium text-[#E6D4AA] hover:underline cursor-pointer"
+              >
+                <Phone className="w-3.5 h-3.5" />
+                <span>{WHATSAPP_DISPLAY}</span>
+              </button>
+            </div>
             <div>
               <div className="text-xs font-semibold text-white mb-2">Akses Terbatas</div>
               <button
@@ -917,6 +1142,137 @@ export function PublicPortal({
           </div>
         </div>
       )}
+
+      {/* Floating WhatsApp Button & Interactive Popup Card */}
+      <div className="fixed bottom-5 right-5 z-50 flex flex-col items-end gap-3">
+        {waOpen && (
+          <div className="w-[330px] max-w-[calc(100vw-2.5rem)] bg-white rounded-2xl border border-[#DFD6C3] shadow-[0_24px_60px_-20px_rgba(11,41,32,0.38)] overflow-hidden">
+            <div className="bg-[#123D30] text-white px-5 py-4 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-9 h-9 rounded-full bg-[#1F7A4D] flex items-center justify-center shrink-0 border border-[#C5A568]/40">
+                  <MessageCircle className="w-5 h-5 text-white" />
+                </div>
+                <div className="min-w-0">
+                  <div className="font-display text-sm font-semibold truncate">
+                    WhatsApp {schoolName}
+                  </div>
+                  <div className="font-mono text-[11px] text-[#E6D4AA] tabular-nums">
+                    {WHATSAPP_DISPLAY}
+                  </div>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setWaOpen(false)}
+                className="p-1.5 rounded-lg text-white/80 hover:text-white hover:bg-white/10 cursor-pointer"
+                aria-label="Tutup pop up WhatsApp"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-4 space-y-3.5">
+              <div className="text-xs text-[#45534B] leading-relaxed">
+                Pilih lokasi kampus tujuan dan sesuaikan pesan Anda sebelum terhubung ke WhatsApp.
+              </div>
+
+              <div className="grid grid-cols-2 gap-1.5 p-1 bg-[#F3EDE0] rounded-lg">
+                <button
+                  type="button"
+                  onClick={() => handleSelectWaCampus('pusat')}
+                  className={`py-1.5 px-2 text-xs font-medium rounded-md transition-colors cursor-pointer ${
+                    waCampus === 'pusat'
+                      ? 'bg-white text-[#123D30] shadow-xs'
+                      : 'text-[#55635B] hover:text-[#123D30]'
+                  }`}
+                >
+                  Kampus Pusat
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleSelectWaCampus('cabang')}
+                  className={`py-1.5 px-2 text-xs font-medium rounded-md transition-colors cursor-pointer ${
+                    waCampus === 'cabang'
+                      ? 'bg-white text-[#123D30] shadow-xs'
+                      : 'text-[#55635B] hover:text-[#123D30]'
+                  }`}
+                >
+                  Cabang
+                </button>
+              </div>
+
+              {(() => {
+                const selectedCampus =
+                  CAMPUS_LOCATIONS.find((c) => c.id === waCampus) ?? CAMPUS_LOCATIONS[0];
+                return (
+                  <div className="text-[11px] text-[#55635B] bg-[#FAF7F0] border border-[#E6DEC9] rounded-lg px-3 py-2 leading-relaxed space-y-1">
+                    <div className="font-semibold text-[#123D30]">{selectedCampus.listingName}</div>
+                    <div>{selectedCampus.address}</div>
+                    <a
+                      href={selectedCampus.shareUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 font-medium text-[#267451] hover:underline"
+                    >
+                      <span>Lihat Profil &amp; Foto di Google</span>
+                      <ExternalLink className="w-3 h-3" />
+                    </a>
+                  </div>
+                );
+              })()}
+
+              <textarea
+                rows={3}
+                value={waMessage}
+                onChange={(e) => setWaMessage(e.target.value)}
+                className="w-full rounded-lg border border-[#D4CBB7] bg-white px-3 py-2 text-xs text-[#1E2B25] focus:outline-none focus:border-[#123D30]"
+                aria-label="Pesan WhatsApp"
+              />
+
+              <div className="flex items-center gap-2">
+                <a
+                  href={activeWaHref}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="flex-1 inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-[#1F7A4D] text-white text-xs font-semibold hover:bg-[#175F3B] transition-colors"
+                >
+                  <Send className="w-3.5 h-3.5" />
+                  <span>Kirim via WhatsApp</span>
+                </a>
+                <button
+                  type="button"
+                  onClick={handleCopyPhone}
+                  className="inline-flex items-center justify-center p-2.5 rounded-lg border border-[#D4CBB7] text-[#123D30] hover:bg-[#F3EDE0] transition-colors cursor-pointer"
+                  title="Salin nomor WhatsApp"
+                  aria-label="Salin nomor WhatsApp"
+                >
+                  {copiedPhone ? (
+                    <Check className="w-4 h-4 text-[#1F7A4D]" />
+                  ) : (
+                    <Copy className="w-4 h-4" />
+                  )}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        <button
+          type="button"
+          onClick={() => setWaOpen((prev) => !prev)}
+          className="inline-flex items-center gap-2.5 pl-4 pr-5 py-3 rounded-full bg-[#1F7A4D] text-white shadow-[0_12px_28px_-8px_rgba(18,61,48,0.55)] hover:bg-[#175F3B] transition-colors border border-[#C5A568]/45 cursor-pointer"
+          aria-label="Hubungi WhatsApp Haisya Pre School"
+        >
+          {waOpen ? (
+            <X className="w-5 h-5" />
+          ) : (
+            <MessageCircle className="w-5 h-5" />
+          )}
+          <span className="text-xs sm:text-sm font-semibold whitespace-nowrap">
+            WhatsApp Kami
+          </span>
+        </button>
+      </div>
     </div>
   );
 }
