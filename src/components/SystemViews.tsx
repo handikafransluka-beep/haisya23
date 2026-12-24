@@ -106,7 +106,7 @@ export function AnalyticsView({ data, activeSemesterId }: SystemProps) {
           <select
             value={classFilter}
             onChange={(e) => setClassFilter(e.target.value)}
-            className={`${selectCls} w-auto`}
+            className={`${selectCls} w-full sm:w-auto`}
           >
             <option value="ALL">Semua Kelas</option>
             {data.classes.map((c) => (
@@ -118,18 +118,18 @@ export function AnalyticsView({ data, activeSemesterId }: SystemProps) {
         }
       />
 
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
         <MetricBlock label="Total Siswa" value={filteredStudents.length} />
         <MetricBlock label="Kelengkapan Narasi" value={`${metrics.completionPct}%`} meta={`${metrics.narrated} dari ${filteredStudents.length} siswa`} />
         <MetricBlock label="Menunggu Review" value={metrics.pending} />
         <MetricBlock label="Raport Diterbitkan" value={metrics.published} />
       </div>
 
-      <div className="bg-white rounded-xl border border-[#DFD6C3] p-6">
-        <h2 className="text-base font-semibold text-[#123D30] mb-4">
+      <div className="bg-white rounded-xl border border-[#DFD6C3] p-4 sm:p-6">
+        <h2 className="text-sm sm:text-base font-semibold text-[#123D30] mb-4">
           Perbandingan Capaian Skala Umum Antar Kelas
         </h2>
-        <div className="h-[290px] w-full">
+        <div className="h-[240px] sm:h-[290px] w-full">
           <ResponsiveContainer width="100%" height="100%">
             <BarChart data={metrics.perClass}>
               <CartesianGrid strokeDasharray="3 3" stroke="#F2EBDC" vertical={false} />
@@ -245,11 +245,11 @@ export function ExcelView({ data, activeSemesterId, onRefresh }: SystemProps) {
       />
       {banner && <Banner type={banner.type} message={banner.msg} onDismiss={() => setBanner(null)} />}
 
-      <div className="bg-white rounded-xl border border-[#DFD6C3] p-6 space-y-4">
+      <div className="bg-white rounded-xl border border-[#DFD6C3] p-4 sm:p-6 space-y-4">
         <h2 className="text-base font-semibold text-[#123D30]">
           Unggah File Excel (.xlsx / .csv) untuk Validasi
         </h2>
-        <label className="flex flex-col items-center justify-center gap-2 py-10 px-6 border-2 border-dashed border-[#D4CBB7] rounded-xl bg-[#FAF9F5] hover:border-[#123D30] cursor-pointer transition-colors text-center">
+        <label className="flex flex-col items-center justify-center gap-2 py-8 sm:py-10 px-4 sm:px-6 border-2 border-dashed border-[#D4CBB7] rounded-xl bg-[#FAF9F5] hover:border-[#123D30] cursor-pointer transition-colors text-center">
           <Upload className="w-6 h-6 text-[#123D30]" />
           <span className="text-sm font-medium text-[#1E2B25]">
             {fileName || 'Pilih file Master WebApp Raport.xlsx atau CSV'}
@@ -422,7 +422,8 @@ export function UsersView({ data, onRefresh }: SystemProps) {
       {banner && <Banner type={banner.type} message={banner.msg} onDismiss={() => setBanner(null)} />}
 
       <div className="bg-white rounded-xl border border-[#DFD6C3] overflow-hidden">
-        <table className="w-full text-sm">
+        <div className="overflow-x-auto">
+          <table className="w-full min-w-[600px] text-sm">
           <thead>
             <tr className="bg-[#F6F1E5] text-left text-[11px] font-medium text-[#6B766F] border-b border-[#F2EBDC]">
               <th className="px-5 py-3">Nama</th>
@@ -469,6 +470,7 @@ export function UsersView({ data, onRefresh }: SystemProps) {
             ))}
           </tbody>
         </table>
+        </div>
       </div>
 
       <Modal open={modalOpen} title="Buat Akun Pengguna Baru" onClose={() => setModalOpen(false)}>
@@ -658,7 +660,7 @@ export function SettingsView({ data, onRefresh }: SystemProps) {
       {banner && <Banner type={banner.type} message={banner.msg} onDismiss={() => setBanner(null)} />}
 
       {/* Live Supabase Integration Panel */}
-      <div className="card-surface p-6 space-y-4">
+      <div className="card-surface p-4 sm:p-6 space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-[#ECE8DD]">
           <div>
             <h2 className="font-display text-lg font-semibold text-[#123D30]">
@@ -687,10 +689,10 @@ export function SettingsView({ data, onRefresh }: SystemProps) {
         ) : (
           <div className="space-y-4">
             <div className="text-xs text-[#1E2B25] bg-[#F6F1E5] border border-[#DFD6C3] rounded-lg px-4 py-3 leading-relaxed">
-              <div className="font-semibold text-[#123D30]">
-                {sbStatus.reachable ? 'Terhubung ke Supabase' : 'Belum Terhubung'}
+              <div className="font-semibold text-[#123D30] flex flex-wrap items-center gap-x-2">
+                <span>{sbStatus.reachable ? 'Terhubung ke Supabase' : 'Belum Terhubung'}</span>
                 {sbStatus.projectUrl && (
-                  <span className="font-mono font-normal text-[#5B6860] ml-2">
+                  <span className="font-mono font-normal text-[#5B6860] break-all">
                     {sbStatus.projectUrl}
                   </span>
                 )}
@@ -699,7 +701,7 @@ export function SettingsView({ data, onRefresh }: SystemProps) {
             </div>
 
             {sbStatus.tables.length > 0 && (
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs">
+              <div className="grid grid-cols-1 min-[420px]:grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs">
                 {sbStatus.tables.map((t) => (
                   <div
                     key={t.table}
@@ -723,9 +725,9 @@ export function SettingsView({ data, onRefresh }: SystemProps) {
 
       <form
         onSubmit={handleSave}
-        className="card-surface p-6 space-y-5 max-w-3xl"
+        className="card-surface p-4 sm:p-6 space-y-5 max-w-3xl"
       >
-        <div className="flex items-center gap-4 pb-4 border-b border-[#F2EBDC]">
+        <div className="flex flex-wrap items-center gap-4 pb-4 border-b border-[#F2EBDC]">
           <SafeLogo
             src={form.logoDataUrl || data.school.logoUrl}
             alt={data.school.name}

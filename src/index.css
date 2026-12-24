@@ -32,12 +32,14 @@
     font-family: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
+    overflow-x: clip;
   }
 
   body {
     margin: 0;
     background-color: #F6F1E5;
     color: #1E2B25;
+    overflow-x: clip;
   }
 
   h1, h2, h3 {
@@ -190,11 +192,25 @@
 .report-page-preview {
   width: 100%;
   max-width: 794px;
-  min-height: 1122px;
+  min-height: auto;
   background: #FFFFFF;
-  margin: 0 auto 28px auto;
-  padding: 46px;
+  margin: 0 auto 20px auto;
+  padding: 20px 16px;
   border: 1px solid #DFD6C3;
   box-shadow: 0 14px 36px -14px rgba(18, 61, 48, 0.16);
   position: relative;
+}
+
+@media (min-width: 640px) {
+  .report-page-preview {
+    margin: 0 auto 28px auto;
+    padding: 32px;
+    min-height: 1122px;
+  }
+}
+
+@media (min-width: 768px) {
+  .report-page-preview {
+    padding: 46px;
+  }
 }

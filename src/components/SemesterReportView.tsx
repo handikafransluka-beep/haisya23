@@ -58,42 +58,44 @@ function DomainTable({
 }) {
   return (
     <div className="mb-6 avoid-break">
-      <div className="flex items-center justify-between border-b-2 border-[#123D30] pb-1.5 mb-2">
-        <h3 className="font-display text-base font-semibold text-[#123D30]">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1 border-b-2 border-[#123D30] pb-1.5 mb-2">
+        <h3 className="font-display text-sm sm:text-base font-semibold text-[#123D30]">
           {domainCode}. {domainName}
         </h3>
         <span className="font-mono text-[10px] text-[#5B6860] uppercase">
           Skala: {scaleType === 'BTQ' ? 'BTQ (Maqbul – Mumtaz)' : 'Umum (BB – BSB)'}
         </span>
       </div>
-      <table className="w-full text-[11px] border-collapse">
-        <thead>
-          <tr className="bg-[#F3F0E8] text-left text-[#1E2B25]">
-            <th className="border border-[#D4CBB7] px-2.5 py-1.5 w-14">Kode</th>
-            <th className="border border-[#D4CBB7] px-2.5 py-1.5">Indikator Perkembangan</th>
-            <th className="border border-[#D4CBB7] px-2.5 py-1.5 w-32">Subdomain</th>
-            <th className="border border-[#D4CBB7] px-2.5 py-1.5 w-24 text-center">Capaian</th>
-          </tr>
-        </thead>
-        <tbody>
-          {indicators.map((ind) => (
-            <tr key={ind.id}>
-              <td className="border border-[#DFD6C3] px-2.5 py-1 font-mono text-[10px] text-[#123D30]">
-                {ind.code}
-              </td>
-              <td className="border border-[#DFD6C3] px-2.5 py-1 text-[#1E2B25]">
-                {ind.title}
-              </td>
-              <td className="border border-[#DFD6C3] px-2.5 py-1 text-[10px] text-[#5B6860]">
-                {ind.subdomainName}
-              </td>
-              <td className="border border-[#DFD6C3] px-2 py-1 text-center">
-                <ScaleValue value={getVal(ind.id)} />
-              </td>
+      <div className="overflow-x-auto">
+        <table className="w-full min-w-[520px] print:min-w-0 text-[11px] border-collapse">
+          <thead>
+            <tr className="bg-[#F3F0E8] text-left text-[#1E2B25]">
+              <th className="border border-[#D4CBB7] px-2.5 py-1.5 w-14">Kode</th>
+              <th className="border border-[#D4CBB7] px-2.5 py-1.5">Indikator Perkembangan</th>
+              <th className="border border-[#D4CBB7] px-2.5 py-1.5 w-32">Subdomain</th>
+              <th className="border border-[#D4CBB7] px-2.5 py-1.5 w-24 text-center">Capaian</th>
             </tr>
-          ))}
-        </tbody>
-      </table>
+          </thead>
+          <tbody>
+            {indicators.map((ind) => (
+              <tr key={ind.id}>
+                <td className="border border-[#DFD6C3] px-2.5 py-1 font-mono text-[10px] text-[#123D30]">
+                  {ind.code}
+                </td>
+                <td className="border border-[#DFD6C3] px-2.5 py-1 text-[#1E2B25]">
+                  {ind.title}
+                </td>
+                <td className="border border-[#DFD6C3] px-2.5 py-1 text-[10px] text-[#5B6860]">
+                  {ind.subdomainName}
+                </td>
+                <td className="border border-[#DFD6C3] px-2 py-1 text-center">
+                  <ScaleValue value={getVal(ind.id)} />
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
       {domainNote && (
         <div className="mt-1.5 text-[11px] text-[#4B5850] bg-[#FAF9F5] border border-[#ECE5D4] px-3 py-1.5 rounded">
           <strong>Catatan guru:</strong> {domainNote}
@@ -115,10 +117,10 @@ function ReportFooter({
   totalPages?: number;
 }) {
   return (
-    <div className="absolute bottom-6 left-11 right-11 pt-2 border-t border-[#DFD6C3] flex items-center justify-between text-[10px] text-[#7A8780]">
-      <span>{schoolName} · Raport Perkembangan Peserta Didik</span>
-      <span className="truncate max-w-[220px]">{studentName}</span>
-      <span className="font-mono tabular-nums">
+    <div className="mt-8 sm:mt-0 sm:absolute sm:bottom-6 sm:left-11 sm:right-11 print:absolute print:bottom-6 print:left-11 print:right-11 pt-2 border-t border-[#DFD6C3] flex flex-wrap items-center justify-between gap-2 text-[10px] text-[#7A8780]">
+      <span className="truncate">{schoolName} · Raport Peserta Didik</span>
+      <span className="hidden sm:inline truncate max-w-[220px]">{studentName}</span>
+      <span className="font-mono tabular-nums whitespace-nowrap">
         Halaman {pageNo} / {totalPages}
       </span>
     </div>
@@ -335,12 +337,12 @@ export function SemesterReportView({
           <Banner type={banner.type} message={banner.msg} onDismiss={() => setBanner(null)} />
         )}
 
-        <div className="flex flex-wrap items-center justify-between gap-3 bg-white rounded-xl border border-[#DFD6C3] p-4">
-          <div className="flex flex-wrap items-center gap-3">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 bg-white rounded-xl border border-[#DFD6C3] p-3.5 sm:p-4">
+          <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-2.5 sm:gap-3">
             <select
               value={selectedStudentId}
               onChange={(e) => setSelectedStudentId(e.target.value)}
-              className={`${selectCls} w-auto min-w-[250px]`}
+              className={`${selectCls} w-full sm:w-auto sm:min-w-[250px]`}
             >
               {data.students.map((s) => (
                 <option key={s.id} value={s.id}>
@@ -356,12 +358,12 @@ export function SemesterReportView({
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
-            <div className="inline-flex items-center gap-1 p-1 bg-[#F2EBDC] rounded-lg">
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="flex flex-1 sm:flex-none items-center gap-1 p-1 bg-[#F2EBDC] rounded-lg">
               <button
                 type="button"
                 onClick={() => setMode('editor')}
-                className={`px-3 py-1 text-xs font-medium rounded-md cursor-pointer ${
+                className={`flex-1 sm:flex-none px-2.5 sm:px-3 py-1.5 text-xs font-medium rounded-md whitespace-nowrap cursor-pointer ${
                   mode === 'editor' ? 'bg-white text-[#123D30] shadow-xs' : 'text-[#5B6860]'
                 }`}
               >
@@ -370,11 +372,11 @@ export function SemesterReportView({
               <button
                 type="button"
                 onClick={() => setMode('preview')}
-                className={`px-3 py-1 text-xs font-medium rounded-md cursor-pointer ${
+                className={`flex-1 sm:flex-none px-2.5 sm:px-3 py-1.5 text-xs font-medium rounded-md whitespace-nowrap cursor-pointer ${
                   mode === 'preview' ? 'bg-white text-[#123D30] shadow-xs' : 'text-[#5B6860]'
                 }`}
               >
-                Preview Cetak A4 (10 Hal.)
+                Preview A4 (10 Hal.)
               </button>
             </div>
             <Button
@@ -391,7 +393,7 @@ export function SemesterReportView({
         {/* Editor & Narrative Panel */}
         {mode === 'editor' && (
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-            <div className="lg:col-span-8 bg-white rounded-xl border border-[#DFD6C3] p-6 space-y-5">
+            <div className="lg:col-span-8 bg-white rounded-xl border border-[#DFD6C3] p-4 sm:p-6 space-y-5">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-[#F2EBDC]">
                 <div>
                   <h2 className="font-display text-lg font-semibold text-[#123D30]">
@@ -437,9 +439,9 @@ export function SemesterReportView({
               </Field>
 
               {canEdit && (
-                <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-[#F2EBDC]">
+                <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center justify-between gap-3 pt-3 border-t border-[#F2EBDC]">
                   <input
-                    className={`${inputCls} max-w-xs text-xs`}
+                    className={`${inputCls} w-full sm:max-w-xs text-xs`}
                     placeholder="Catatan review / pengesahan (opsional)"
                     value={transitionNote}
                     onChange={(e) => setTransitionNote(e.target.value)}
@@ -483,7 +485,7 @@ export function SemesterReportView({
               )}
 
               {data.activeRole === 'ORANG_TUA' && report && (
-                <div className="pt-3 border-t border-[#F2EBDC] flex items-center justify-between">
+                <div className="pt-3 border-t border-[#F2EBDC] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <span className="text-xs text-[#5B6860]">
                     {report.parentAcknowledgedAt
                       ? `Dikonfirmasi pada ${formatDateId(report.parentAcknowledgedAt)}`
@@ -555,7 +557,7 @@ export function SemesterReportView({
           <CoverCornerOrnament position="bl" />
           <CoverCornerOrnament position="br" />
 
-          <div className="w-full pt-10 relative z-10">
+          <div className="w-full pt-4 sm:pt-10 relative z-10">
             <div className="text-[11px] tracking-[0.22em] uppercase text-[#A68649] font-semibold">
               {BRAND_POSITIONING}
             </div>
@@ -569,9 +571,9 @@ export function SemesterReportView({
             <SafeLogo
               src={data.school.logoUrl}
               alt={data.school.name}
-              className="w-44 h-44 object-contain mb-5"
+              className="w-32 h-32 sm:w-44 sm:h-44 object-contain mb-4 sm:mb-5"
             />
-            <h1 className="font-display text-3xl font-bold text-[#123D30]">
+            <h1 className="font-display text-2xl sm:text-3xl font-bold text-[#123D30]">
               {data.school.name}
             </h1>
             <p className="text-sm text-[#55635B] mt-1">{data.school.tagline}</p>
@@ -579,14 +581,14 @@ export function SemesterReportView({
               &ldquo;{BRAND_STATEMENT}&rdquo;
             </p>
 
-            <div className="mt-9 w-full max-w-md border-[1.5px] border-[#123D30] rounded-xl p-6 bg-white/95 shadow-[0_6px_20px_-10px_rgba(18,61,48,0.12)]">
+            <div className="mt-7 sm:mt-9 w-full max-w-md border-[1.5px] border-[#123D30] rounded-xl p-4 sm:p-6 bg-white/95 shadow-[0_6px_20px_-10px_rgba(18,61,48,0.12)]">
               <div className="text-[10px] uppercase tracking-[0.2em] text-[#A68649] font-semibold">
                 Nama Peserta Didik
               </div>
-              <div className="font-display text-2xl font-bold text-[#123D30] mt-1.5">
+              <div className="font-display text-xl sm:text-2xl font-bold text-[#123D30] mt-1.5">
                 {student.fullName}
               </div>
-              <div className="mt-4 pt-3 border-t border-[#DFD6C3] grid grid-cols-2 gap-3 text-xs text-[#35443C]">
+              <div className="mt-4 pt-3 border-t border-[#DFD6C3] grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs text-[#35443C]">
                 <div>
                   <div className="text-[#7A7465]">Kelas</div>
                   <div className="font-semibold mt-0.5 text-[#123D30]">{cls?.name ?? '—'}</div>
@@ -599,7 +601,7 @@ export function SemesterReportView({
             </div>
           </div>
 
-          <div className="w-full pb-10 text-sm text-[#35443C] relative z-10">
+          <div className="w-full pb-2 sm:pb-10 text-sm text-[#35443C] relative z-10">
             <div className="font-semibold text-[#123D30]">
               {sem?.name ?? 'Semester 1 (Ganjil)'} · Tahun Ajaran {ay?.name ?? '2025/2026'}
             </div>
@@ -628,53 +630,57 @@ export function SemesterReportView({
               <h3 className="text-xs font-semibold uppercase tracking-wider text-[#267451] mb-3">
                 Data Peserta Didik
               </h3>
-              <table className="w-full border-collapse text-xs">
-                <tbody>
-                  {[
-                    ['Nama Lengkap', student.fullName],
-                    ['Nama Panggilan', student.nickname],
-                    ['Nomor Induk Siswa', student.studentNumber],
-                    ['Tempat, Tanggal Lahir', `${student.birthPlace || '—'}, ${formatDateId(student.birthDate)}`],
-                    ['Jenis Kelamin', student.gender === 'L' ? 'Laki-laki' : student.gender === 'P' ? 'Perempuan' : '—'],
-                    ['Kelas / Fase', `${cls?.name ?? '—'} (Fase ${cls?.phase ?? 'Fondasi'})`],
-                    ['Nama Orang Tua / Wali', student.parentName || '—'],
-                    ['Nomor Kontak Orang Tua', student.parentPhone || '—'],
-                    ['Alamat', student.address || '—'],
-                  ].map(([k, v]) => (
-                    <tr key={k}>
-                      <td className="border border-[#DFD6C3] bg-[#FAF9F5] px-4 py-2.5 w-56 font-medium text-[#3B4942]">
-                        {k}
-                      </td>
-                      <td className="border border-[#DFD6C3] px-4 py-2.5 text-[#1E2B25]">{v}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+              <div className="overflow-x-auto">
+                <table className="w-full border-collapse text-xs">
+                  <tbody>
+                    {[
+                      ['Nama Lengkap', student.fullName],
+                      ['Nama Panggilan', student.nickname],
+                      ['Nomor Induk Siswa', student.studentNumber],
+                      ['Tempat, Tanggal Lahir', `${student.birthPlace || '—'}, ${formatDateId(student.birthDate)}`],
+                      ['Jenis Kelamin', student.gender === 'L' ? 'Laki-laki' : student.gender === 'P' ? 'Perempuan' : '—'],
+                      ['Kelas / Fase', `${cls?.name ?? '—'} (Fase ${cls?.phase ?? 'Fondasi'})`],
+                      ['Nama Orang Tua / Wali', student.parentName || '—'],
+                      ['Nomor Kontak Orang Tua', student.parentPhone || '—'],
+                      ['Alamat', student.address || '—'],
+                    ].map(([k, v]) => (
+                      <tr key={k}>
+                        <td className="border border-[#DFD6C3] bg-[#FAF9F5] px-3 sm:px-4 py-2 sm:py-2.5 w-32 sm:w-56 font-medium text-[#3B4942]">
+                          {k}
+                        </td>
+                        <td className="border border-[#DFD6C3] px-3 sm:px-4 py-2 sm:py-2.5 text-[#1E2B25] break-words">{v}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             </div>
 
             <div>
               <h3 className="text-xs font-semibold uppercase tracking-wider text-[#267451] mb-3">
                 Data Lembaga Pendidikan
               </h3>
-              <table className="w-full border-collapse text-xs">
-                <tbody>
-                  {[
-                    ['Nama Lembaga', data.school.name],
-                    ['NPSN', data.school.npsn || '—'],
-                    ['Alamat Sekolah', data.school.address || '—'],
-                    ['Telepon / Email', `${data.school.phone || '—'} · ${data.school.email || '—'}`],
-                    ['Kepala Sekolah', data.school.principalName || '—'],
-                    ['Wali Kelas', teacher?.fullName || '—'],
-                  ].map(([k, v]) => (
-                    <tr key={k}>
-                      <td className="border border-[#DFD6C3] bg-[#FAF9F5] px-4 py-2.5 w-56 font-medium text-[#3B4942]">
-                        {k}
-                      </td>
-                      <td className="border border-[#DFD6C3] px-4 py-2.5 text-[#1E2B25]">{v}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+              <div className="overflow-x-auto">
+                <table className="w-full border-collapse text-xs">
+                  <tbody>
+                    {[
+                      ['Nama Lembaga', data.school.name],
+                      ['NPSN', data.school.npsn || '—'],
+                      ['Alamat Sekolah', data.school.address || '—'],
+                      ['Telepon / Email', `${data.school.phone || '—'} · ${data.school.email || '—'}`],
+                      ['Kepala Sekolah', data.school.principalName || '—'],
+                      ['Wali Kelas', teacher?.fullName || '—'],
+                    ].map(([k, v]) => (
+                      <tr key={k}>
+                        <td className="border border-[#DFD6C3] bg-[#FAF9F5] px-3 sm:px-4 py-2 sm:py-2.5 w-32 sm:w-56 font-medium text-[#3B4942]">
+                          {k}
+                        </td>
+                        <td className="border border-[#DFD6C3] px-3 sm:px-4 py-2 sm:py-2.5 text-[#1E2B25] break-words">{v}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             </div>
           </div>
           <ReportFooter schoolName={data.school.name} studentName={student.fullName} pageNo={2} />
@@ -685,46 +691,48 @@ export function SemesterReportView({
           <h2 className="font-display text-xl font-bold text-[#123D30] border-b-2 border-[#123D30] pb-2 mb-6">
             Ringkasan Perkembangan 7 Domain &amp; Keterangan Skala
           </h2>
-          <table className="w-full text-xs border-collapse mb-8">
-            <thead>
-              <tr className="bg-[#123D30] text-white text-left">
-                <th className="px-3 py-2 border border-[#123D30]">Domain Perkembangan</th>
-                <th className="px-3 py-2 border border-[#123D30] w-20 text-center">Skala</th>
-                <th className="px-3 py-2 border border-[#123D30] w-24 text-center">Jml Indikator</th>
-                <th className="px-3 py-2 border border-[#123D30] w-44">Ringkasan Capaian</th>
-              </tr>
-            </thead>
-            <tbody>
-              {data.domains.map((dom) => {
-                const rows = getDomainRows(dom.code);
-                const tally: Record<string, number> = {};
-                rows.forEach((r) => {
-                  const v = getVal(r.id);
-                  if (v) tally[v] = (tally[v] ?? 0) + 1;
-                });
-                return (
-                  <tr key={dom.id}>
-                    <td className="px-3 py-2 border border-[#DFD6C3] font-medium text-[#1E2B25]">
-                      {dom.code}. {dom.name}
-                    </td>
-                    <td className="px-3 py-2 border border-[#DFD6C3] text-center font-mono text-[10px]">
-                      {dom.scaleType}
-                    </td>
-                    <td className="px-3 py-2 border border-[#DFD6C3] text-center font-mono tabular-nums">
-                      {rows.length}
-                    </td>
-                    <td className="px-3 py-2 border border-[#DFD6C3] text-[11px] text-[#3B4942]">
-                      {Object.entries(tally)
-                        .map(([k, v]) => `${k}: ${v}`)
-                        .join(' · ') || '—'}
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
+          <div className="overflow-x-auto mb-8">
+            <table className="w-full min-w-[480px] print:min-w-0 text-xs border-collapse">
+              <thead>
+                <tr className="bg-[#123D30] text-white text-left">
+                  <th className="px-3 py-2 border border-[#123D30]">Domain Perkembangan</th>
+                  <th className="px-3 py-2 border border-[#123D30] w-20 text-center">Skala</th>
+                  <th className="px-3 py-2 border border-[#123D30] w-24 text-center">Jml Indikator</th>
+                  <th className="px-3 py-2 border border-[#123D30] w-44">Ringkasan Capaian</th>
+                </tr>
+              </thead>
+              <tbody>
+                {data.domains.map((dom) => {
+                  const rows = getDomainRows(dom.code);
+                  const tally: Record<string, number> = {};
+                  rows.forEach((r) => {
+                    const v = getVal(r.id);
+                    if (v) tally[v] = (tally[v] ?? 0) + 1;
+                  });
+                  return (
+                    <tr key={dom.id}>
+                      <td className="px-3 py-2 border border-[#DFD6C3] font-medium text-[#1E2B25]">
+                        {dom.code}. {dom.name}
+                      </td>
+                      <td className="px-3 py-2 border border-[#DFD6C3] text-center font-mono text-[10px]">
+                        {dom.scaleType}
+                      </td>
+                      <td className="px-3 py-2 border border-[#DFD6C3] text-center font-mono tabular-nums">
+                        {rows.length}
+                      </td>
+                      <td className="px-3 py-2 border border-[#DFD6C3] text-[11px] text-[#3B4942]">
+                        {Object.entries(tally)
+                          .map(([k, v]) => `${k}: ${v}`)
+                          .join(' · ') || '—'}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
 
-          <div className="grid grid-cols-2 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 print:grid-cols-2 gap-4">
             {(['UMUM', 'BTQ'] as const).map((st) => (
               <div key={st} className="border border-[#D4CBB7] rounded-lg p-4 bg-[#FAF9F5]">
                 <h3 className="text-xs font-semibold text-[#123D30] mb-2">
@@ -837,7 +845,7 @@ export function SemesterReportView({
               Dokumentasi dapat ditambahkan melalui menu Learning Portfolio.
             </div>
           ) : (
-            <div className="grid grid-cols-2 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 print:grid-cols-2 gap-4">
               {studentPortfolio.slice(0, 6).map((p) => (
                 <figure key={p.id} className="border border-[#DFD6C3] rounded-lg overflow-hidden avoid-break">
                   <img
@@ -867,7 +875,7 @@ export function SemesterReportView({
           <h2 className="font-display text-xl font-bold text-[#123D30] border-b-2 border-[#123D30] pb-2 mb-6">
             Narasi Perkembangan Individual
           </h2>
-          <div className="bg-[#FAF9F5] border border-[#DFD6C3] rounded-xl p-8 text-sm leading-[1.9] text-[#1E2B25] whitespace-pre-line">
+          <div className="bg-[#FAF9F5] border border-[#DFD6C3] rounded-xl p-4 sm:p-8 text-sm leading-[1.85] sm:leading-[1.9] text-[#1E2B25] whitespace-pre-line">
             {narrative || 'Narasi perkembangan individual belum dilengkapi untuk semester ini.'}
           </div>
           {student.specialNote && (
@@ -906,11 +914,11 @@ export function SemesterReportView({
             </div>
           </div>
 
-          <div className="pb-12">
+          <div className="pt-8 sm:pt-0 sm:pb-12">
             <div className="text-center text-xs text-[#3B4942] mb-6">
               Ditetapkan pada: {formatDateId(sem?.reportDate)}
             </div>
-            <div className="grid grid-cols-3 gap-6 text-center text-xs">
+            <div className="grid grid-cols-1 sm:grid-cols-3 print:grid-cols-3 gap-8 sm:gap-6 text-center text-xs">
               <div>
                 <div className="text-[#5B6860]">Orang Tua / Wali</div>
                 <div className="h-20" />

@@ -389,7 +389,28 @@ export default function App() {
         </button>
       </div>
 
-      <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-5">
+      <nav className="flex-1 overflow-y-auto overscroll-contain px-3 py-4 space-y-5">
+        {workspace && workspace.semesters.length > 0 && (
+          <div className="sm:hidden px-1 pb-3 border-b border-white/10">
+            <label className="block px-2 mb-1.5 text-[11px] font-medium text-[#A9BCAF]">
+              Semester Aktif
+            </label>
+            <select
+              value={activeSemesterId}
+              onChange={(e) => {
+                setActiveSemesterId(e.target.value);
+                setMobileMenuOpen(false);
+              }}
+              className="w-full rounded-lg border border-white/20 bg-white/10 px-2.5 py-2 text-xs text-white focus:outline-none focus:border-[#C5A568]"
+            >
+              {workspace.semesters.map((s) => (
+                <option key={s.id} value={s.id} className="text-[#1E2B25] bg-white">
+                  {s.name}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
         {groupedNav.map(([group, items]) => (
           <div key={group}>
             <div className="px-3 mb-1.5 text-[11px] font-medium text-[#A9BCAf]">
@@ -468,7 +489,7 @@ export default function App() {
           onClick={() => setMobileMenuOpen(false)}
         >
           <aside
-            className="w-[272px] h-full"
+            className="w-[272px] max-w-[85vw] h-[100dvh]"
             onClick={(e) => e.stopPropagation()}
           >
             {sidebarContent}
@@ -477,14 +498,14 @@ export default function App() {
       )}
 
       {/* Main Content */}
-      <div className="flex-1 flex flex-col min-w-0">
+      <div className="flex-1 flex flex-col min-w-0 overflow-x-clip">
         {/* Top Bar (Clean, single-row, non-cluttered) */}
-        <header className="sticky top-0 z-30 h-14 bg-[#FFFFFF]/95 backdrop-blur-xs border-b border-[#DFD6C3] px-4 sm:px-6 flex items-center justify-between gap-4 no-print">
-          <div className="flex items-center gap-3 min-w-0">
+        <header className="sticky top-0 z-30 h-14 bg-[#FFFFFF]/95 backdrop-blur-xs border-b border-[#DFD6C3] px-3 sm:px-6 flex items-center justify-between gap-2 sm:gap-4 no-print">
+          <div className="flex items-center gap-2 sm:gap-3 min-w-0">
             <button
               type="button"
               onClick={() => setMobileMenuOpen(true)}
-              className="lg:hidden p-1.5 rounded-lg text-[#123D30] hover:bg-[#EFE9DC] cursor-pointer"
+              className="lg:hidden p-2 -ml-1 rounded-lg text-[#123D30] hover:bg-[#EFE9DC] cursor-pointer shrink-0"
               aria-label="Buka menu navigasi"
             >
               <Menu className="w-5 h-5" />
@@ -497,7 +518,7 @@ export default function App() {
             </div>
           </div>
 
-          <div className="flex items-center gap-2.5 shrink-0">
+          <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
             {workspace && workspace.semesters.length > 0 && (
               <select
                 value={activeSemesterId}
@@ -516,7 +537,7 @@ export default function App() {
               <select
                 value={activeRole}
                 onChange={(e) => handleSwitchRole(e.target.value as UserRole)}
-                className="rounded-lg border border-[#C5A568] bg-[#F7F1E2] px-2.5 py-1.5 text-xs font-medium text-[#123D30] focus:outline-none"
+                className="rounded-lg border border-[#C5A568] bg-[#F7F1E2] px-2 sm:px-2.5 py-1.5 text-[11px] sm:text-xs font-medium text-[#123D30] focus:outline-none max-w-[145px] sm:max-w-none truncate"
                 title="Simulasi tampilan peran (khusus Super Admin)"
               >
                 <option value="SUPER_ADMIN">Peran: Super Admin</option>
@@ -529,7 +550,7 @@ export default function App() {
           </div>
         </header>
 
-        <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-[1380px] w-full mx-auto">
+        <main className="flex-1 p-3.5 sm:p-6 lg:p-8 max-w-[1380px] w-full mx-auto min-w-0">
           {workspaceError && (
             <div className="mb-5">
               <Banner

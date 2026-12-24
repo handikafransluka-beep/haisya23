@@ -7,6 +7,7 @@ import {
   AlertTriangle,
   Upload,
   Trash2,
+  RefreshCw,
 } from 'lucide-react';
 import { apiRequest, fileToBase64, type WorkspaceData } from '../lib/api';
 import { BTQ_SCALE_ORDER, GENERAL_SCALE_ORDER, WORKFLOW_LABELS } from '../lib/constants';
@@ -52,6 +53,7 @@ export function StudentsView({
   const [deleting, setDeleting] = useState(false);
   const [banner, setBanner] = useState<{ type: 'error' | 'success'; msg: string } | null>(null);
   const [saving, setSaving] = useState(false);
+  const [syncing, setSyncing] = useState(false);
 
   const [form, setForm] = useState({
     studentNumber: '',
@@ -75,10 +77,20 @@ export function StudentsView({
     data.activeRole === 'GURU_KELAS';
   const canDelete = data.activeRole === 'SUPER_ADMIN';
 
+  const classIdSet = useMemo(() => new Set(data.classes.map((c) => c.id)), [data.classes]);
+  const unassignedCount = useMemo(
+    () => data.students.filter((s) => !s.classId || !classIdSet.has(s.classId)).length,
+    [data.students, classIdSet]
+  );
+
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     const list = data.students.filter((s) => {
-      if (classFilter !== 'ALL' && s.classId !== classFilter) return false;
+      if (classFilter === 'UNASSIGNED') {
+        if (s.classId && classIdSet.has(s.classId)) return false;
+      } else if (classFilter !== 'ALL' && s.classId !== classFilter) {
+        return false;
+      }
       if (!q) return true;
       return (
         s.fullName.toLowerCase().includes(q) ||
@@ -91,10 +103,30 @@ export function StudentsView({
         ? a.fullName.localeCompare(b.fullName)
         : a.classId.localeCompare(b.classId) || a.classOrderNo - b.classOrderNo
     );
-  }, [data.students, search, classFilter, sortBy]);
+  }, [data.students, classIdSet, search, classFilter, sortBy]);
 
   const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
-  const pageRows = filtered.slice((page - 1) * pageSize, page * pageSize);
+  const safePage = Math.min(page, totalPages);
+  const pageRows = filtered.slice((safePage - 1) * pageSize, safePage * pageSize);
+
+  const handleSyncFromServer = async () => {
+    setSyncing(true);
+    setBanner(null);
+    try {
+      await onRefresh();
+      setBanner({
+        type: 'success',
+        msg: 'Data peserta didik telah disinkronkan ulang dari Supabase.',
+      });
+    } catch (err) {
+      setBanner({
+        type: 'error',
+        msg: err instanceof Error ? err.message : 'Gagal menyinkronkan data dari Supabase.',
+      });
+    } finally {
+      setSyncing(false);
+    }
+  };
 
   const openCreate = () => {
     setEditing(null);
@@ -195,12 +227,23 @@ export function StudentsView({
         title="Data Peserta Didik"
         subtitle={`Menampilkan ${filtered.length} dari ${data.students.length} peserta didik terdaftar.`}
         actions={
-          canEdit && (
-            <Button onClick={openCreate}>
-              <Plus className="w-4 h-4" />
-              <span>Tambah Siswa</span>
+          <>
+            <Button
+              variant="secondary"
+              size="sm"
+              disabled={syncing}
+              onClick={handleSyncFromServer}
+            >
+              <RefreshCw className={`w-4 h-4 ${syncing ? 'animate-spin' : ''}`} />
+              <span>{syncing ? 'Menyinkronkan...' : 'Sinkron Data'}</span>
             </Button>
-          )
+            {canEdit && (
+              <Button size="sm" onClick={openCreate}>
+                <Plus className="w-4 h-4" />
+                <span>Tambah Siswa</span>
+              </Button>
+            )}
+          </>
         }
       />
 
@@ -208,9 +251,28 @@ export function StudentsView({
         <Banner type={banner.type} message={banner.msg} onDismiss={() => setBanner(null)} />
       )}
 
+      {unassignedCount > 0 && (
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 px-4 py-3 rounded-lg bg-[#FFFBEB] border border-[#FDE68A] text-xs text-[#92400E]">
+          <span>
+            <strong>{unassignedCount} peserta didik</strong> belum memiliki kelas yang cocok di tabel{' '}
+            <code className="font-mono">classes</code>. Peran guru hanya menampilkan siswa di kelas yang diampu.
+          </span>
+          <button
+            type="button"
+            onClick={() => {
+              setClassFilter('UNASSIGNED');
+              setPage(1);
+            }}
+            className="font-semibold underline whitespace-nowrap self-start sm:self-auto cursor-pointer"
+          >
+            Tampilkan ({unassignedCount})
+          </button>
+        </div>
+      )}
+
       {/* Filter Toolbar */}
-      <div className="flex flex-col sm:flex-row gap-3 items-stretch sm:items-center justify-between">
-        <div className="relative flex-1 max-w-md">
+      <div className="flex flex-col sm:flex-row gap-2.5 sm:gap-3 items-stretch sm:items-center justify-between">
+        <div className="relative flex-1 sm:max-w-md">
           <Search className="w-4 h-4 text-[#7D8A82] absolute left-3 top-1/2 -translate-y-1/2" />
           <input
             type="text"
@@ -223,14 +285,14 @@ export function StudentsView({
             className={`${inputCls} pl-9`}
           />
         </div>
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2">
           <select
             value={classFilter}
             onChange={(e) => {
               setClassFilter(e.target.value);
               setPage(1);
             }}
-            className={`${selectCls} w-auto min-w-[170px]`}
+            className={`${selectCls} min-w-0 sm:w-auto sm:min-w-[170px]`}
           >
             <option value="ALL">Semua Kelas</option>
             {data.classes.map((c) => (
@@ -238,11 +300,14 @@ export function StudentsView({
                 {c.name}
               </option>
             ))}
+            {unassignedCount > 0 && (
+              <option value="UNASSIGNED">Tanpa Kelas ({unassignedCount})</option>
+            )}
           </select>
           <select
             value={sortBy}
             onChange={(e) => setSortBy(e.target.value as 'name' | 'order')}
-            className={`${selectCls} w-auto`}
+            className={`${selectCls} min-w-0 sm:w-auto`}
           >
             <option value="order">Urut Nomor Kelas</option>
             <option value="name">Urut Nama (A–Z)</option>
@@ -250,10 +315,135 @@ export function StudentsView({
         </div>
       </div>
 
-      {/* Table */}
-      <div className="bg-white rounded-xl border border-[#DFD6C3] overflow-hidden">
+      {/* Mobile Card List (< md) */}
+      <div className="md:hidden space-y-3">
+        {pageRows.length === 0 ? (
+          <div className="bg-white rounded-xl border border-[#DFD6C3] px-5 py-10 text-center text-sm text-[#6B766F]">
+            Tidak ada peserta didik yang sesuai pencarian.
+          </div>
+        ) : (
+          pageRows.map((stu) => {
+            const cls = data.classes.find((c) => c.id === stu.classId);
+            const rep = data.semesterReports.find(
+              (r) => r.studentId === stu.id && r.semesterId === activeSemesterId
+            );
+            return (
+              <div
+                key={stu.id}
+                className="bg-white rounded-xl border border-[#DFD6C3] p-4 space-y-3"
+              >
+                <div className="flex items-start justify-between gap-3">
+                  <div className="flex items-center gap-3 min-w-0">
+                    {stu.photoUrl ? (
+                      <img
+                        src={stu.photoUrl}
+                        alt={stu.fullName}
+                        referrerPolicy="no-referrer"
+                        className="w-10 h-10 rounded-full object-cover border border-[#DFD6C3] shrink-0"
+                      />
+                    ) : (
+                      <div className="w-10 h-10 rounded-full bg-[#F2EBDC] text-[#123D30] font-semibold text-sm flex items-center justify-center shrink-0">
+                        {stu.fullName.charAt(0) || '?'}
+                      </div>
+                    )}
+                    <div className="min-w-0">
+                      <div className="font-semibold text-sm text-[#1E2B25] truncate">
+                        {stu.fullName}
+                      </div>
+                      <div className="font-mono text-[11px] text-[#6B766F] tabular-nums">
+                        #{stu.classOrderNo} · {stu.studentNumber || 'Tanpa NIS'}
+                      </div>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => setDetailStudent(stu)}
+                      className="p-2 rounded-lg text-[#5B6860] hover:bg-[#F2EBDC] hover:text-[#123D30] cursor-pointer"
+                      aria-label={`Lihat profil ${stu.fullName}`}
+                    >
+                      <Eye className="w-4 h-4" />
+                    </button>
+                    {canEdit && (
+                      <button
+                        type="button"
+                        onClick={() => openEdit(stu)}
+                        className="p-2 rounded-lg text-[#5B6860] hover:bg-[#F2EBDC] hover:text-[#123D30] cursor-pointer"
+                        aria-label={`Edit ${stu.fullName}`}
+                      >
+                        <Edit2 className="w-4 h-4" />
+                      </button>
+                    )}
+                    {canDelete && (
+                      <button
+                        type="button"
+                        onClick={() => setDeleteTarget(stu)}
+                        className="p-2 rounded-lg text-[#B91C1C] hover:bg-[#FEE2E2] cursor-pointer"
+                        aria-label={`Hapus ${stu.fullName}`}
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    )}
+                  </div>
+                </div>
+                <div className="grid grid-cols-2 gap-2 pt-2.5 border-t border-[#F2EBDC] text-xs">
+                  <div>
+                    <div className="text-[10px] text-[#7A8780]">Kelas</div>
+                    <div className="font-medium text-[#35443C] truncate">
+                      {cls?.name ?? 'Belum ditetapkan'}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-[10px] text-[#7A8780]">Status Raport</div>
+                    <div className="font-medium text-[#35443C]">
+                      {rep ? WORKFLOW_LABELS[rep.status] : 'Draft'}
+                    </div>
+                  </div>
+                  {stu.parentName && (
+                    <div className="col-span-2">
+                      <span className="text-[10px] text-[#7A8780]">Wali: </span>
+                      <span className="text-[#4B5850]">{stu.parentName}</span>
+                    </div>
+                  )}
+                  {stu.specialNote && (
+                    <div className="col-span-2 text-[#B45309]">{stu.specialNote}</div>
+                  )}
+                </div>
+              </div>
+            );
+          })
+        )}
+        {totalPages > 1 && (
+          <div className="flex flex-wrap items-center justify-between gap-2 bg-white rounded-xl border border-[#DFD6C3] px-4 py-3 text-xs text-[#6B766F]">
+            <span>
+              Halaman {safePage} dari {totalPages}
+            </span>
+            <div className="flex gap-1.5">
+              <Button
+                variant="secondary"
+                size="sm"
+                disabled={safePage <= 1}
+                onClick={() => setPage((p) => Math.max(1, p - 1))}
+              >
+                Sebelumnya
+              </Button>
+              <Button
+                variant="secondary"
+                size="sm"
+                disabled={safePage >= totalPages}
+                onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+              >
+                Berikutnya
+              </Button>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Desktop Table (md+) */}
+      <div className="hidden md:block bg-white rounded-xl border border-[#DFD6C3] overflow-hidden">
         <div className="overflow-x-auto">
-          <table className="w-full text-sm">
+          <table className="w-full min-w-[720px] text-sm">
             <thead>
               <tr className="bg-[#F6F1E5] text-left text-[11px] font-medium text-[#6B766F] border-b border-[#F2EBDC]">
                 <th className="px-4 py-3 w-12">No</th>
@@ -284,7 +474,7 @@ export function StudentsView({
                         {stu.classOrderNo}
                       </td>
                       <td className="px-4 py-3 font-mono text-xs text-[#5B6860] tabular-nums whitespace-nowrap">
-                        {stu.studentNumber}
+                        {stu.studentNumber || '—'}
                       </td>
                       <td className="px-4 py-3">
                         <div className="flex items-center gap-3">
@@ -297,7 +487,7 @@ export function StudentsView({
                             />
                           ) : (
                             <div className="w-8 h-8 rounded-full bg-[#F2EBDC] text-[#123D30] font-semibold text-xs flex items-center justify-center shrink-0">
-                              {stu.fullName.charAt(0)}
+                              {stu.fullName.charAt(0) || '?'}
                             </div>
                           )}
                           <div className="min-w-0">
@@ -324,7 +514,7 @@ export function StudentsView({
                           <button
                             type="button"
                             onClick={() => setDetailStudent(stu)}
-                            className="p-1.5 rounded-md text-[#5B6860] hover:bg-[#F2EBDC] hover:text-[#123D30] cursor-pointer"
+                            className="p-2 rounded-md text-[#5B6860] hover:bg-[#F2EBDC] hover:text-[#123D30] cursor-pointer"
                             title="Lihat Profil"
                           >
                             <Eye className="w-4 h-4" />
@@ -333,7 +523,7 @@ export function StudentsView({
                             <button
                               type="button"
                               onClick={() => openEdit(stu)}
-                              className="p-1.5 rounded-md text-[#5B6860] hover:bg-[#F2EBDC] hover:text-[#123D30] cursor-pointer"
+                              className="p-2 rounded-md text-[#5B6860] hover:bg-[#F2EBDC] hover:text-[#123D30] cursor-pointer"
                               title="Edit Data"
                             >
                               <Edit2 className="w-4 h-4" />
@@ -343,7 +533,7 @@ export function StudentsView({
                             <button
                               type="button"
                               onClick={() => setDeleteTarget(stu)}
-                              className="p-1.5 rounded-md text-[#B91C1C] hover:bg-[#FEE2E2] cursor-pointer"
+                              className="p-2 rounded-md text-[#B91C1C] hover:bg-[#FEE2E2] cursor-pointer"
                               title="Hapus Data Siswa (Super Admin)"
                             >
                               <Trash2 className="w-4 h-4" />
@@ -360,24 +550,24 @@ export function StudentsView({
         </div>
 
         {totalPages > 1 && (
-          <div className="flex items-center justify-between px-4 py-3 border-t border-[#F2EBDC] text-xs text-[#6B766F]">
+          <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 border-t border-[#F2EBDC] text-xs text-[#6B766F]">
             <span>
-              Halaman {page} dari {totalPages}
+              Halaman {safePage} dari {totalPages}
             </span>
             <div className="flex gap-1.5">
               <Button
                 variant="secondary"
                 size="sm"
-                disabled={page <= 1}
-                onClick={() => setPage((p) => p - 1)}
+                disabled={safePage <= 1}
+                onClick={() => setPage((p) => Math.max(1, p - 1))}
               >
                 Sebelumnya
               </Button>
               <Button
                 variant="secondary"
                 size="sm"
-                disabled={page >= totalPages}
-                onClick={() => setPage((p) => p + 1)}
+                disabled={safePage >= totalPages}
+                onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
               >
                 Berikutnya
               </Button>
@@ -797,7 +987,7 @@ export function ClassesView({ data, onRefresh }: CommonProps) {
                 )}
               </div>
 
-              <div className="pt-4 border-t border-[#F2EBDC] flex items-center justify-between text-xs">
+              <div className="pt-4 border-t border-[#F2EBDC] flex flex-wrap items-center justify-between gap-2 text-xs">
                 <span className="text-[#5B6860]">
                   Wali Kelas: <strong className="text-[#1E2B25]">{teacher?.fullName ?? 'Belum ditetapkan'}</strong>
                 </span>
@@ -824,7 +1014,7 @@ export function ClassesView({ data, onRefresh }: CommonProps) {
               onChange={(e) => setForm({ ...form, name: e.target.value })}
             />
           </Field>
-          <div className="grid grid-cols-2 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <Field label="Fase">
               <input
                 className={inputCls}
@@ -957,7 +1147,8 @@ export function TeachersView({ data, onRefresh }: CommonProps) {
         />
       ) : (
         <div className="bg-white rounded-xl border border-[#DFD6C3] overflow-hidden">
-          <table className="w-full text-sm">
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[600px] text-sm">
             <thead>
               <tr className="bg-[#F6F1E5] text-left text-[11px] font-medium text-[#6B766F] border-b border-[#F2EBDC]">
                 <th className="px-5 py-3">Nama Guru</th>
@@ -1007,6 +1198,7 @@ export function TeachersView({ data, onRefresh }: CommonProps) {
               ))}
             </tbody>
           </table>
+          </div>
         </div>
       )}
 
@@ -1292,18 +1484,18 @@ export function IndicatorsView({ data, activeSemesterId, onRefresh }: CommonProp
       )}
 
       {/* Interactive Segmented Control */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="inline-flex items-center gap-1 p-1 bg-[#F2EBDC] rounded-lg">
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-1 p-1 bg-[#F2EBDC] rounded-lg w-full sm:w-fit">
           {[
-            { id: 'list', label: `Daftar Indikator (${data.indicators.length})` },
-            { id: 'matrix', label: 'Input Nilai per Siswa' },
-            { id: 'anomalies', label: `Catatan Validasi (${anomalies.length})` },
+            { id: 'list', label: `Daftar (${data.indicators.length})` },
+            { id: 'matrix', label: 'Input Nilai' },
+            { id: 'anomalies', label: `Validasi (${anomalies.length})` },
           ].map((t) => (
             <button
               key={t.id}
               type="button"
               onClick={() => setTab(t.id as typeof tab)}
-              className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+              className={`flex-1 sm:flex-none px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
                 tab === t.id
                   ? 'bg-white text-[#123D30] shadow-xs'
                   : 'text-[#5B6860] hover:text-[#123D30]'
@@ -1314,12 +1506,12 @@ export function IndicatorsView({ data, activeSemesterId, onRefresh }: CommonProp
           ))}
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-2">
           {tab === 'matrix' && (
             <select
               value={selectedStudentId}
               onChange={(e) => setSelectedStudentId(e.target.value)}
-              className={`${selectCls} w-auto min-w-[230px]`}
+              className={`${selectCls} w-full sm:w-auto sm:min-w-[230px]`}
             >
               {data.students.map((s) => (
                 <option key={s.id} value={s.id}>
@@ -1333,7 +1525,7 @@ export function IndicatorsView({ data, activeSemesterId, onRefresh }: CommonProp
               <select
                 value={domainFilter}
                 onChange={(e) => setDomainFilter(e.target.value)}
-                className={`${selectCls} w-auto`}
+                className={`${selectCls} w-full sm:w-auto`}
               >
                 <option value="ALL">Semua Domain</option>
                 {data.domains.map((d) => (
@@ -1347,7 +1539,7 @@ export function IndicatorsView({ data, activeSemesterId, onRefresh }: CommonProp
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 placeholder="Cari indikator..."
-                className={`${inputCls} w-48`}
+                className={`${inputCls} w-full sm:w-48`}
               />
             </>
           )}

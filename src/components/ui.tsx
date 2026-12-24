@@ -48,13 +48,13 @@ export function PageHeader({
   actions?: React.ReactNode;
 }) {
   return (
-    <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-6 border-b border-[#DFD6C3]">
+    <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 sm:gap-4 pb-4 sm:pb-6 border-b border-[#DFD6C3]">
       <div className="min-w-0">
-        <h1 className="font-display text-2xl sm:text-[28px] font-semibold text-[#123D30] tracking-tight leading-tight">
+        <h1 className="font-display text-xl sm:text-[28px] font-semibold text-[#123D30] tracking-tight leading-tight">
           {title}
         </h1>
         {subtitle && (
-          <p className="mt-1.5 text-sm text-[#55635B] leading-relaxed max-w-2xl">
+          <p className="mt-1.5 text-xs sm:text-sm text-[#55635B] leading-relaxed max-w-2xl">
             {subtitle}
           </p>
         )}
@@ -79,7 +79,7 @@ export function Button({
   const base =
     'inline-flex items-center justify-center gap-2 font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#123D30]';
   const sizes = {
-    sm: 'text-xs px-3 py-1.5 min-h-[34px]',
+    sm: 'text-xs px-3 py-1.5 min-h-[36px] sm:min-h-[34px]',
     md: 'text-sm px-4 py-2 min-h-[40px]',
   };
   const variants = {
@@ -146,16 +146,16 @@ export function Modal({
   if (!open) return null;
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#0B2920]/35 backdrop-blur-[2px] no-print"
+      className="fixed inset-0 z-50 flex items-center justify-center p-2.5 sm:p-4 bg-[#0B2920]/35 backdrop-blur-[2px] no-print"
       onClick={onClose}
     >
       <div
-        className={`w-full ${maxWidth} max-h-[90vh] flex flex-col bg-white rounded-xl border border-[#DFD6C3] shadow-xl fade-in`}
+        className={`w-full ${maxWidth} max-h-[92dvh] flex flex-col bg-white rounded-xl border border-[#DFD6C3] shadow-xl fade-in`}
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-start justify-between gap-4 px-6 py-4 border-b border-[#ECE5D4]">
+        <div className="flex items-start justify-between gap-3 px-4 sm:px-6 py-3.5 sm:py-4 border-b border-[#ECE5D4]">
           <div className="min-w-0">
-            <h2 className="font-display text-lg font-semibold text-[#123D30] truncate">
+            <h2 className="font-display text-base sm:text-lg font-semibold text-[#123D30] truncate">
               {title}
             </h2>
             {subtitle && <p className="text-xs text-[#647068] mt-0.5">{subtitle}</p>}
@@ -163,13 +163,13 @@ export function Modal({
           <button
             type="button"
             onClick={onClose}
-            className="p-1.5 rounded-lg text-[#55635B] hover:bg-[#F3EDE0] hover:text-[#123D30] transition-colors cursor-pointer"
+            className="p-2 -mr-1 rounded-lg text-[#55635B] hover:bg-[#F3EDE0] hover:text-[#123D30] transition-colors cursor-pointer shrink-0"
             aria-label="Tutup dialog"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
-        <div className="p-6 overflow-y-auto flex-1">{children}</div>
+        <div className="p-4 sm:p-6 overflow-y-auto flex-1">{children}</div>
       </div>
     </div>
   );
@@ -247,12 +247,12 @@ export function MetricBlock({
   meta?: string;
 }) {
   return (
-    <div className="bg-white rounded-xl border border-[#DFD6C3] px-5 py-4 flex flex-col justify-between h-full">
-      <span className="text-xs font-medium text-[#647068]">{label}</span>
-      <div className="mt-2 font-mono text-2xl font-semibold text-[#123D30] tabular-nums tracking-tight">
+    <div className="bg-white rounded-xl border border-[#DFD6C3] px-3.5 py-3 sm:px-5 sm:py-4 flex flex-col justify-between h-full min-w-0">
+      <span className="text-[11px] sm:text-xs font-medium text-[#647068] leading-snug">{label}</span>
+      <div className="mt-1.5 sm:mt-2 font-mono text-xl sm:text-2xl font-semibold text-[#123D30] tabular-nums tracking-tight break-words">
         {value}
       </div>
-      {meta && <span className="mt-1 text-[11px] text-[#7A7465]">{meta}</span>}
+      {meta && <span className="mt-1 text-[10px] sm:text-[11px] text-[#7A7465] leading-snug">{meta}</span>}
     </div>
   );
 }

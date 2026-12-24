@@ -99,11 +99,11 @@ export function PortfolioView({ data, activeSemesterId, onRefresh }: GrowthProps
       />
       {banner && <Banner type={banner.type} message={banner.msg} onDismiss={() => setBanner(null)} />}
 
-      <div className="flex flex-wrap gap-3">
+      <div className="flex flex-col sm:flex-row sm:flex-wrap gap-2.5 sm:gap-3">
         <select
           value={filterStudent}
           onChange={(e) => setFilterStudent(e.target.value)}
-          className={`${selectCls} w-auto min-w-[220px]`}
+          className={`${selectCls} w-full sm:w-auto sm:min-w-[220px]`}
         >
           <option value="ALL">Semua Peserta Didik</option>
           {data.students.map((s) => (
@@ -115,7 +115,7 @@ export function PortfolioView({ data, activeSemesterId, onRefresh }: GrowthProps
         <select
           value={filterCategory}
           onChange={(e) => setFilterCategory(e.target.value)}
-          className={`${selectCls} w-auto`}
+          className={`${selectCls} w-full sm:w-auto`}
         >
           <option value="ALL">Semua Kategori</option>
           {PORTFOLIO_CATEGORIES.map((c) => (
@@ -337,11 +337,11 @@ export function TimelineView({ data }: GrowthProps) {
         title="Child Development Timeline"
         subtitle="Jejak longitudinal perkembangan peserta didik dari observasi harian, portofolio, hingga raport semester."
       />
-      <div className="flex flex-wrap gap-3">
+      <div className="flex flex-col sm:flex-row sm:flex-wrap gap-2.5 sm:gap-3">
         <select
           value={studentId}
           onChange={(e) => setStudentId(e.target.value)}
-          className={`${selectCls} w-auto min-w-[240px]`}
+          className={`${selectCls} w-full sm:w-auto sm:min-w-[240px]`}
         >
           {data.students.map((s) => (
             <option key={s.id} value={s.id}>
@@ -352,7 +352,7 @@ export function TimelineView({ data }: GrowthProps) {
         <select
           value={domainFilter}
           onChange={(e) => setDomainFilter(e.target.value)}
-          className={`${selectCls} w-auto`}
+          className={`${selectCls} w-full sm:w-auto`}
         >
           <option value="ALL">Semua Domain &amp; Arsip</option>
           {data.domains.map((d) => (
@@ -516,7 +516,7 @@ export function IdpView({ data, activeSemesterId, onRefresh }: GrowthProps) {
               onChange={(e) => setForm({ ...form, recommendedActivities: e.target.value })}
             />
           </Field>
-          <div className="grid grid-cols-2 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <Field label="Mulai">
               <input
                 type="date"
@@ -631,7 +631,7 @@ export function ParentPortalView({
         <select
           value={studentId}
           onChange={(e) => setStudentId(e.target.value)}
-          className={`${selectCls} w-auto min-w-[240px]`}
+          className={`${selectCls} w-full sm:w-auto sm:min-w-[240px]`}
         >
           {data.students.map((s) => (
             <option key={s.id} value={s.id}>
@@ -642,8 +642,8 @@ export function ParentPortalView({
       )}
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-        <div className="lg:col-span-7 bg-white rounded-xl border border-[#DFD6C3] p-6 space-y-4">
-          <div className="flex items-center justify-between">
+        <div className="lg:col-span-7 bg-white rounded-xl border border-[#DFD6C3] p-4 sm:p-6 space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
             <div>
               <h2 className="font-display text-lg font-semibold text-[#123D30]">
                 {student.fullName}
@@ -720,7 +720,7 @@ export function ParentPortalView({
                     </div>
                   ) : (
                     isStaff && (
-                      <div className="flex gap-2">
+                      <div className="flex flex-col sm:flex-row gap-2">
                         <input
                           className={`${inputCls} py-1.5 text-xs`}
                           placeholder="Tulis balasan guru..."

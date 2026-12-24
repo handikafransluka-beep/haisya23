@@ -74,10 +74,27 @@ async function attachSignedUrls(db: DatabasePayload): Promise<void> {
     .map((p) => p.fileUrl)
     .filter((u): u is string => Boolean(u && u.startsWith('storage://')));
 
-  const [photoMap, portMap] = await Promise.all([
-    createSignedUrlsBatch(STORAGE_BUCKETS.STUDENT_PHOTOS, photoRefs, 3600),
-    createSignedUrlsBatch(STORAGE_BUCKETS.PORTFOLIOS, portfolioRefs, 3600),
-  ]);
+  let photoMap = new Map<string, string>();
+  let portMap = new Map<string, string>();
+
+  try {
+    [photoMap, portMap] = await Promise.all([
+      photoRefs.length > 0
+        ? createSignedUrlsBatch(STORAGE_BUCKETS.STUDENT_PHOTOS, photoRefs, 3600).catch((err) => {
+            console.warn('[storage] Gagal membuat signed URL foto siswa:', err);
+            return new Map<string, string>();
+          })
+        : Promise.resolve(new Map<string, string>()),
+      portfolioRefs.length > 0
+        ? createSignedUrlsBatch(STORAGE_BUCKETS.PORTFOLIOS, portfolioRefs, 3600).catch((err) => {
+            console.warn('[storage] Gagal membuat signed URL portofolio:', err);
+            return new Map<string, string>();
+          })
+        : Promise.resolve(new Map<string, string>()),
+    ]);
+  } catch (err) {
+    console.warn('[storage] Gagal menyertakan signed URL:', err);
+  }
 
   for (const s of db.students) {
     if (s.photoUrl && s.photoUrl.startsWith('storage://')) {

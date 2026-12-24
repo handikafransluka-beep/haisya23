@@ -91,11 +91,12 @@ export function mapSemester(r: Record<string, unknown>): Semester {
 }
 
 export function mapStudent(r: Record<string, unknown>): Student {
+  const rawStatus = String(r.status ?? 'AKTIF').toUpperCase();
   return {
     id: String(r.id),
-    studentNumber: String(r.student_number),
-    classOrderNo: Number(r.class_order_no ?? 1),
-    fullName: String(r.full_name),
+    studentNumber: String(r.student_number ?? ''),
+    classOrderNo: Number(r.class_order_no ?? 1) || 1,
+    fullName: String(r.full_name ?? ''),
     nickname: String(r.nickname ?? ''),
     photoUrl: r.photo_url ? String(r.photo_url) : undefined,
     birthPlace: String(r.birth_place ?? ''),
@@ -106,8 +107,8 @@ export function mapStudent(r: Record<string, unknown>): Student {
     parentId: r.parent_id ? String(r.parent_id) : null,
     address: String(r.address ?? ''),
     classId: String(r.class_id ?? ''),
-    status: (['AKTIF', 'LULUS', 'PINDAH', 'CUTI'].includes(String(r.status))
-      ? (r.status as Student['status'])
+    status: (['AKTIF', 'LULUS', 'PINDAH', 'CUTI'].includes(rawStatus)
+      ? (rawStatus as Student['status'])
       : 'AKTIF'),
     specialNote: String(r.special_note ?? ''),
     createdAt: String(r.created_at ?? ''),

@@ -141,7 +141,7 @@ export function DashboardView({
               className="absolute inset-0 w-full h-full object-cover opacity-35"
             />
           )}
-          <div className="relative z-10 bg-gradient-to-r from-[#0B2920]/94 via-[#123D30]/86 to-[#123D30]/65 p-7 sm:p-9 flex flex-col sm:flex-row sm:items-center justify-between gap-6">
+          <div className="relative z-10 bg-gradient-to-r from-[#0B2920]/94 via-[#123D30]/86 to-[#123D30]/65 p-5 sm:p-9 flex flex-col sm:flex-row sm:items-center justify-between gap-5 sm:gap-6">
             <div>
               <div className="text-xs text-[#DFCFA8] font-medium">
                 {data.school.name} · {activeSem?.name ?? ''}
@@ -199,7 +199,7 @@ export function DashboardView({
         <div className="absolute inset-0 bg-gradient-to-r from-[#0B2920]/96 via-[#123D30]/88 to-[#123D30]/62" />
         <div className="absolute inset-0 bg-nusantara-dark opacity-50" />
 
-        <div className="relative z-10 p-6 sm:p-9">
+        <div className="relative z-10 p-5 sm:p-9">
           <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-7">
             <div className="flex items-start gap-5 min-w-0">
               <div className="hidden sm:flex bg-white rounded-2xl p-2 shrink-0 shadow-sm border border-[#C5A568]/40">
@@ -265,7 +265,7 @@ export function DashboardView({
       </section>
 
       {/* KPI Strip */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-5">
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-5">
         <div className="card-elevate rounded-xl">
           <MetricBlock
             label="Peserta Didik Aktif"
@@ -298,24 +298,24 @@ export function DashboardView({
 
       {/* Main Charts Row */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
-        <div className="lg:col-span-8 card-surface p-6 flex flex-col">
+        <div className="lg:col-span-8 card-surface p-4 sm:p-6 flex flex-col min-w-0">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-5">
             <div>
-              <h2 className="font-display text-lg font-semibold text-[#123D30]">
+              <h2 className="font-display text-base sm:text-lg font-semibold text-[#123D30]">
                 Distribusi Capaian Skala Umum per Domain
               </h2>
               <p className="text-xs text-[#647068] mt-0.5">
                 Domain A, B, C, D, E, dan G (BB · MB · BSH · BSB) — terpisah dari Muatan Lokal BTQ
               </p>
             </div>
-            <div className="flex items-center gap-3 text-[11px] text-[#45534B]">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-[11px] text-[#45534B]">
               <span className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-xs bg-[#123D30]" />BSB</span>
               <span className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-xs bg-[#267451]" />BSH</span>
               <span className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-xs bg-[#C5A568]" />MB</span>
               <span className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-xs bg-[#A9684A]" />BB</span>
             </div>
           </div>
-          <div className="h-[280px] w-full flex-1">
+          <div className="h-[240px] sm:h-[280px] w-full flex-1">
             <ResponsiveContainer width="100%" height="100%">
               <BarChart data={stats.domainChart} margin={{ top: 8, right: 12, left: -16, bottom: 0 }}>
                 <CartesianGrid strokeDasharray="3 3" stroke="#ECE5D4" vertical={false} />
@@ -350,16 +350,16 @@ export function DashboardView({
         </div>
 
         {/* Dedicated BTQ Donut Card */}
-        <div className="lg:col-span-4 card-surface p-6 flex flex-col justify-between">
+        <div className="lg:col-span-4 card-surface p-4 sm:p-6 flex flex-col justify-between min-w-0">
           <div>
-            <h2 className="font-display text-lg font-semibold text-[#123D30]">
+            <h2 className="font-display text-base sm:text-lg font-semibold text-[#123D30]">
               Muatan Lokal BTQ
             </h2>
             <p className="text-xs text-[#647068] mt-0.5">
               Domain H · Skala khusus terpisah ({stats.btqTotal} entri nilai)
             </p>
           </div>
-          <div className="h-[195px] w-full my-2">
+          <div className="h-[190px] sm:h-[195px] w-full my-2">
             <ResponsiveContainer width="100%" height="100%">
               <PieChart>
                 <Pie
@@ -385,7 +385,7 @@ export function DashboardView({
               </PieChart>
             </ResponsiveContainer>
           </div>
-          <div className="grid grid-cols-2 gap-x-5 gap-y-2 text-xs pt-3 border-t border-[#ECE5D4]">
+          <div className="grid grid-cols-2 gap-x-3 sm:gap-x-5 gap-y-2 text-xs pt-3 border-t border-[#ECE5D4]">
             {stats.btqPie.map((entry) => (
               <div key={entry.name} className="flex items-center justify-between">
                 <span className="text-[#45534B] flex items-center gap-2">
@@ -406,9 +406,9 @@ export function DashboardView({
 
       {/* Operational Row */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-        <div className="lg:col-span-7 card-surface overflow-hidden">
-          <div className="flex items-center justify-between px-6 py-4 border-b border-[#ECE5D4]">
-            <div>
+        <div className="lg:col-span-7 card-surface overflow-hidden min-w-0">
+          <div className="flex items-center justify-between gap-3 px-4 sm:px-6 py-4 border-b border-[#ECE5D4]">
+            <div className="min-w-0">
               <h2 className="font-display text-base font-semibold text-[#123D30]">
                 Antrean Raport Semester
               </h2>
@@ -419,20 +419,20 @@ export function DashboardView({
             <button
               type="button"
               onClick={() => onNavigate('semester')}
-              className="text-xs font-semibold text-[#267451] hover:underline whitespace-nowrap cursor-pointer"
+              className="text-xs font-semibold text-[#267451] hover:underline whitespace-nowrap shrink-0 cursor-pointer"
             >
               Lihat semua
             </button>
           </div>
           <div className="overflow-x-auto">
-            <table className="w-full text-sm">
+            <table className="w-full min-w-[540px] text-sm">
               <thead>
                 <tr className="bg-[#F6F1E5] text-left text-[11px] font-medium text-[#647068] border-b border-[#ECE5D4]">
-                  <th className="px-6 py-3">Peserta Didik</th>
+                  <th className="px-4 sm:px-6 py-3">Peserta Didik</th>
                   <th className="px-4 py-3">Kelas</th>
                   <th className="px-4 py-3">Narasi</th>
                   <th className="px-4 py-3">Status</th>
-                  <th className="px-6 py-3 text-right">Aksi</th>
+                  <th className="px-4 sm:px-6 py-3 text-right">Aksi</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#F0EADF]">
@@ -443,7 +443,7 @@ export function DashboardView({
                   );
                   return (
                     <tr key={stu.id} className="hover:bg-[#FAF7F0] transition-colors">
-                      <td className="px-6 py-3 font-medium text-[#1E2B25]">
+                      <td className="px-4 sm:px-6 py-3 font-medium text-[#1E2B25]">
                         {stu.fullName}
                       </td>
                       <td className="px-4 py-3 text-xs text-[#647068] whitespace-nowrap">
@@ -455,7 +455,7 @@ export function DashboardView({
                       <td className="px-4 py-3">
                         <WorkflowStatusText status={rep?.status ?? 'DRAFT'} />
                       </td>
-                      <td className="px-6 py-3 text-right">
+                      <td className="px-4 sm:px-6 py-3 text-right">
                         <button
                           type="button"
                           onClick={() => onNavigate('semester', stu.id)}
@@ -472,7 +472,7 @@ export function DashboardView({
           </div>
         </div>
 
-        <div className="lg:col-span-5 card-surface p-6 flex flex-col justify-between space-y-6">
+        <div className="lg:col-span-5 card-surface p-4 sm:p-6 flex flex-col justify-between space-y-6 min-w-0">
           <div>
             <h2 className="font-display text-base font-semibold text-[#123D30]">
               Ringkasan Kelas &amp; Validasi Data

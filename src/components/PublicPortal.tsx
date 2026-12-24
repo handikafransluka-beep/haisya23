@@ -348,12 +348,12 @@ export function PublicPortal({
   };
 
   return (
-    <div className="min-h-screen bg-[#F6F1E5] text-[#1E2B25] flex flex-col">
+    <div className="min-h-screen bg-[#F6F1E5] text-[#1E2B25] flex flex-col overflow-x-clip">
       {/* ------------------------------------------------------------------
           TOP BAR CONTRACT — 3 Zones, Clean Single Row (Matches kopsimandiri.com clarity)
           ------------------------------------------------------------------ */}
       <header className="sticky top-0 z-40 h-16 bg-[#FFFFFF]/95 backdrop-blur-xs border-b border-[#DFD6C3]">
-        <div className="max-w-[1280px] mx-auto h-full px-5 sm:px-8 flex items-center justify-between gap-8">
+        <div className="max-w-[1280px] mx-auto h-full px-4 sm:px-8 flex items-center justify-between gap-3 sm:gap-8">
           {/* Zone 1: Single wordmark */}
           <a
             href="#beranda"
@@ -361,7 +361,7 @@ export function PublicPortal({
               e.preventDefault();
               window.scrollTo({ top: 0, behavior: 'smooth' });
             }}
-            className="font-display text-lg font-semibold tracking-tight text-[#123D30] whitespace-nowrap shrink-0"
+            className="font-display text-base sm:text-lg font-semibold tracking-tight text-[#123D30] whitespace-nowrap truncate min-w-0"
           >
             {schoolName}
           </a>
@@ -406,11 +406,11 @@ export function PublicPortal({
           </nav>
 
           {/* Zone 3: 1 primary action → Dedicated Internal Portal */}
-          <div className="flex items-center gap-3 shrink-0">
+          <div className="flex items-center gap-2 sm:gap-3 shrink-0">
             <button
               type="button"
               onClick={onEnterInternal}
-              className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-[#123D30] text-white text-xs font-medium hover:bg-[#0B2920] transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#123D30]"
+              className="inline-flex items-center gap-1.5 sm:gap-2 px-3 sm:px-4 py-2 rounded-lg bg-[#123D30] text-white text-[11px] sm:text-xs font-medium hover:bg-[#0B2920] transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#123D30]"
             >
               <Lock className="w-3.5 h-3.5 text-[#C5A568]" />
               <span>Portal Internal</span>
@@ -481,7 +481,7 @@ export function PublicPortal({
           <div className="absolute inset-0 bg-gradient-to-r from-[#0B2920]/94 via-[#123D30]/80 to-[#123D30]/35" />
           <div className="absolute inset-0 bg-gradient-to-t from-[#0B2920]/70 via-transparent to-transparent" />
 
-          <div className="relative z-10 max-w-[1280px] mx-auto px-5 sm:px-8 py-20 sm:py-28 lg:py-32">
+          <div className="relative z-10 max-w-[1280px] mx-auto px-5 sm:px-8 py-14 sm:py-28 lg:py-32">
             <div className="max-w-2xl">
               <div className="flex items-center gap-3.5 mb-6">
                 <div className="bg-white rounded-xl p-1.5 shrink-0 border border-[#C5A568]/40">
@@ -869,12 +869,12 @@ export function PublicPortal({
                       className="w-full h-full object-cover"
                     />
                     <div className="absolute inset-0 bg-gradient-to-t from-[#0B2920]/85 via-[#0B2920]/25 to-transparent" />
-                    <div className="absolute bottom-3.5 left-5 right-5 flex items-end justify-between gap-3">
+                    <div className="absolute bottom-3.5 left-4 right-4 sm:left-5 sm:right-5 flex flex-col sm:flex-row sm:items-end justify-between gap-2 sm:gap-3">
                       <div className="min-w-0">
                         <div className="text-[11px] font-medium text-[#E6D4AA]">
                           {campus.badge} · Profil Resmi Google
                         </div>
-                        <div className="font-display text-lg font-semibold text-white truncate">
+                        <div className="font-display text-base sm:text-lg font-semibold text-white truncate">
                           {campus.listingName}
                         </div>
                       </div>
@@ -882,7 +882,7 @@ export function PublicPortal({
                         href={campus.shareUrl}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/95 text-[#123D30] text-[11px] font-semibold hover:bg-white transition-colors whitespace-nowrap shrink-0"
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/95 text-[#123D30] text-[11px] font-semibold hover:bg-white transition-colors whitespace-nowrap shrink-0 w-fit"
                       >
                         <ExternalLink className="w-3 h-3" />
                         <span>Foto &amp; Ulasan</span>
@@ -1144,7 +1144,7 @@ export function PublicPortal({
       )}
 
       {/* Floating WhatsApp Button & Interactive Popup Card */}
-      <div className="fixed bottom-5 right-5 z-50 flex flex-col items-end gap-3">
+      <div className="fixed bottom-4 right-4 sm:bottom-5 sm:right-5 z-50 flex flex-col items-end gap-3">
         {waOpen && (
           <div className="w-[330px] max-w-[calc(100vw-2.5rem)] bg-white rounded-2xl border border-[#DFD6C3] shadow-[0_24px_60px_-20px_rgba(11,41,32,0.38)] overflow-hidden">
             <div className="bg-[#123D30] text-white px-5 py-4 flex items-center justify-between gap-3">

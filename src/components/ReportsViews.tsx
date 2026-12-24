@@ -161,17 +161,17 @@ export function DailyReportsView({ data, activeSemesterId, onRefresh }: ReportsP
         <Banner type={banner.type} message={banner.msg} onDismiss={() => setBanner(null)} />
       )}
 
-      <div className="inline-flex items-center gap-1 p-1 bg-[#F2EBDC] rounded-lg">
+      <div className="flex flex-wrap items-center gap-1 p-1 bg-[#F2EBDC] rounded-lg w-full sm:w-fit">
         {[
           { id: 'observation', label: 'Observasi Indikator' },
-          { id: 'daily', label: 'Catatan Harian & Kehadiran' },
+          { id: 'daily', label: 'Catatan Harian' },
           { id: 'history', label: `Riwayat (${data.observations.length + data.dailyReports.length})` },
         ].map((t) => (
           <button
             key={t.id}
             type="button"
             onClick={() => setTab(t.id as typeof tab)}
-            className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+            className={`flex-1 sm:flex-none px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
               tab === t.id
                 ? 'bg-white text-[#123D30] shadow-xs'
                 : 'text-[#5B6860] hover:text-[#123D30]'
@@ -185,7 +185,7 @@ export function DailyReportsView({ data, activeSemesterId, onRefresh }: ReportsP
       {tab === 'observation' && (
         <form
           onSubmit={handleSaveObservation}
-          className="bg-white rounded-xl border border-[#DFD6C3] p-6 space-y-5 max-w-3xl"
+          className="bg-white rounded-xl border border-[#DFD6C3] p-4 sm:p-6 space-y-5 max-w-3xl"
         >
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <Field label="Peserta Didik" required>
@@ -322,7 +322,7 @@ export function DailyReportsView({ data, activeSemesterId, onRefresh }: ReportsP
       {tab === 'daily' && (
         <form
           onSubmit={handleSaveDaily}
-          className="bg-white rounded-xl border border-[#DFD6C3] p-6 space-y-4 max-w-4xl"
+          className="bg-white rounded-xl border border-[#DFD6C3] p-4 sm:p-6 space-y-4 max-w-4xl"
         >
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
             <Field label="Peserta Didik" required>
@@ -431,11 +431,11 @@ export function DailyReportsView({ data, activeSemesterId, onRefresh }: ReportsP
 
       {tab === 'history' && (
         <div className="space-y-4">
-          <div className="flex flex-wrap gap-3">
+          <div className="flex flex-col sm:flex-row sm:flex-wrap gap-2.5 sm:gap-3 items-stretch sm:items-center">
             <select
               value={filterStudent}
               onChange={(e) => setFilterStudent(e.target.value)}
-              className={`${selectCls} w-auto min-w-[220px]`}
+              className={`${selectCls} w-full sm:w-auto sm:min-w-[220px]`}
             >
               <option value="ALL">Semua Peserta Didik</option>
               {data.students.map((s) => (
@@ -448,9 +448,9 @@ export function DailyReportsView({ data, activeSemesterId, onRefresh }: ReportsP
               type="date"
               value={filterDate}
               onChange={(e) => setFilterDate(e.target.value)}
-              className={`${inputCls} w-auto`}
+              className={`${inputCls} w-full sm:w-auto`}
             />
-            <Button variant="secondary" size="sm" onClick={() => window.print()}>
+            <Button variant="secondary" size="sm" onClick={() => window.print()} className="self-start sm:self-auto">
               <Printer className="w-4 h-4" />
               <span>Cetak</span>
             </Button>
@@ -607,11 +607,11 @@ export function WeeklyReportsView({ data, activeSemesterId, onRefresh }: Reports
         <Banner type={banner.type} message={banner.msg} onDismiss={() => setBanner(null)} />
       )}
 
-      <div className="flex flex-wrap gap-3 items-center">
+      <div className="flex flex-col sm:flex-row sm:flex-wrap gap-2.5 sm:gap-3 items-stretch sm:items-center">
         <select
           value={studentId}
           onChange={(e) => setStudentId(e.target.value)}
-          className={`${selectCls} w-auto min-w-[240px]`}
+          className={`${selectCls} w-full sm:w-auto sm:min-w-[240px]`}
         >
           {data.students.map((s) => (
             <option key={s.id} value={s.id}>
@@ -619,19 +619,21 @@ export function WeeklyReportsView({ data, activeSemesterId, onRefresh }: Reports
             </option>
           ))}
         </select>
-        <input
-          type="date"
-          value={weekStart}
-          onChange={(e) => setWeekStart(e.target.value)}
-          className={`${inputCls} w-auto`}
-        />
-        <span className="text-xs text-[#6B766F]">s/d</span>
-        <input
-          type="date"
-          value={weekEnd}
-          onChange={(e) => setWeekEnd(e.target.value)}
-          className={`${inputCls} w-auto`}
-        />
+        <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-2">
+          <input
+            type="date"
+            value={weekStart}
+            onChange={(e) => setWeekStart(e.target.value)}
+            className={`${inputCls} min-w-0`}
+          />
+          <span className="text-xs text-[#6B766F]">s/d</span>
+          <input
+            type="date"
+            value={weekEnd}
+            onChange={(e) => setWeekEnd(e.target.value)}
+            className={`${inputCls} min-w-0`}
+          />
+        </div>
       </div>
 
       {/* Automatic Actual Indicator Breakdown */}
@@ -815,11 +817,11 @@ export function MonthlyReportsView({ data, activeSemesterId, onRefresh }: Report
         <Banner type={banner.type} message={banner.msg} onDismiss={() => setBanner(null)} />
       )}
 
-      <div className="flex flex-wrap gap-3 items-center">
+      <div className="flex flex-col sm:flex-row sm:flex-wrap gap-2.5 sm:gap-3 items-stretch sm:items-center">
         <select
           value={studentId}
           onChange={(e) => setStudentId(e.target.value)}
-          className={`${selectCls} w-auto min-w-[240px]`}
+          className={`${selectCls} w-full sm:w-auto sm:min-w-[240px]`}
         >
           {data.students.map((s) => (
             <option key={s.id} value={s.id}>
@@ -832,11 +834,11 @@ export function MonthlyReportsView({ data, activeSemesterId, onRefresh }: Report
         </span>
       </div>
 
-      <div className="bg-white rounded-xl border border-[#DFD6C3] p-5">
-        <h2 className="text-base font-semibold text-[#123D30] mb-3">
+      <div className="bg-white rounded-xl border border-[#DFD6C3] p-4 sm:p-5">
+        <h2 className="text-sm sm:text-base font-semibold text-[#123D30] mb-3">
           Grafik Kategori Penilaian per Domain (Umum A–G)
         </h2>
-        <div className="h-[260px] w-full">
+        <div className="h-[230px] sm:h-[260px] w-full">
           <ResponsiveContainer width="100%" height="100%">
             <BarChart data={domainSummary}>
               <CartesianGrid strokeDasharray="3 3" stroke="#F2EBDC" vertical={false} />

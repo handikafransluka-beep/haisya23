@@ -75,7 +75,7 @@ export function AuthGate({
   };
 
   return (
-    <div className="min-h-screen bg-[#F6F1E5] bg-nusantara-ivory flex items-center justify-center p-4 sm:p-8 lg:p-10">
+    <div className="min-h-screen bg-[#F6F1E5] bg-nusantara-ivory flex items-center justify-center p-3 sm:p-8 lg:p-10">
       <div className="w-full max-w-[1160px] grid grid-cols-1 lg:grid-cols-12 items-stretch bg-white rounded-2xl border border-[#DFD6C3] overflow-hidden shadow-[0_28px_64px_-24px_rgba(18,61,48,0.28)]">
         {/* Left Editorial Brand Showcase — Modern Islamic Nusantara */}
         <div className="lg:col-span-7 bg-[#123D30] text-[#F6F1E5] relative overflow-hidden flex flex-col justify-between">
@@ -91,7 +91,7 @@ export function AuthGate({
           <div className="absolute inset-0 bg-gradient-to-br from-[#0B2920]/94 via-[#123D30]/86 to-[#123D30]/78" />
           <div className="absolute inset-0 bg-nusantara-dark opacity-70" />
 
-          <div className="relative z-10 p-8 sm:p-12 lg:p-14 flex flex-col justify-between flex-1">
+          <div className="relative z-10 p-6 sm:p-12 lg:p-14 flex flex-col justify-between flex-1">
             <div>
               <div className="flex items-center gap-4">
                 <div className="bg-white rounded-2xl p-2 shadow-sm shrink-0 border border-[#C5A568]/30">
@@ -124,8 +124,8 @@ export function AuthGate({
               </p>
             </div>
 
-            <div className="mt-10 pt-7 border-t border-white/15 space-y-6">
-              <div className="grid grid-cols-3 gap-6">
+            <div className="mt-8 sm:mt-10 pt-6 sm:pt-7 border-t border-white/15 space-y-6">
+              <div className="grid grid-cols-3 gap-3 sm:gap-6">
                 <div>
                   <div className="font-mono text-2xl sm:text-3xl font-semibold text-[#C5A568] tabular-nums">
                     {studentCount}
@@ -191,7 +191,7 @@ export function AuthGate({
         </div>
 
         {/* Right Authentication Form Panel — Clean Username & Password Only */}
-        <div className="lg:col-span-5 p-8 sm:p-12 flex flex-col justify-center bg-white">
+        <div className="lg:col-span-5 p-6 sm:p-12 flex flex-col justify-center bg-white">
           <div className="max-w-sm w-full mx-auto">
             {onBackToPublic && (
               <button
