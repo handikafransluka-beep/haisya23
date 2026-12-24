@@ -132,7 +132,22 @@ async function resolveStudentOrError(
 // =========================================================================
 // PUBLIC AUTH & BOOTSTRAP ENDPOINTS (NO PII EXPOSED!)
 // =========================================================================
+const BOOTSTRAP_CACHE_TTL_MS = 120_000;
+let bootstrapCache: { payload: Record<string, unknown>; expiresAt: number } | null = null;
+let masterCatalogSeedChecked = false;
+let bootstrapInflight: Promise<Record<string, unknown>> | null = null;
+
+function invalidateBootstrapCache() {
+  bootstrapCache = null;
+}
+
 app.get('/api/auth/bootstrap-status', async (_req, res) => {
+  res.setHeader('Cache-Control', 'public, max-age=60, stale-while-revalidate=300');
+  if (bootstrapCache && Date.now() < bootstrapCache.expiresAt) {
+    res.json(bootstrapCache.payload);
+    return;
+  }
+
   const catalog = loadIndicatorsCatalog();
   const fallback = {
     hasAdmin: false,
@@ -159,10 +174,15 @@ app.get('/api/auth/bootstrap-status', async (_req, res) => {
   }
 
   try {
-    const admin = requireSupabaseAdmin();
-    await ensureMasterCatalogSeeded(admin);
+    if (!bootstrapInflight) {
+      bootstrapInflight = (async () => {
+        const admin = requireSupabaseAdmin();
+        if (!masterCatalogSeedChecked) {
+          await ensureMasterCatalogSeeded(admin);
+          masterCatalogSeedChecked = true;
+        }
 
-    const [adminRes, schoolRes, stuCountRes, indCountRes] = await Promise.all([
+        const [adminRes, schoolRes, stuCountRes, indCountRes] = await Promise.all([
       admin
         .from('profiles')
         .select('id', { count: 'exact' })
@@ -178,49 +198,62 @@ app.get('/api/auth/bootstrap-status', async (_req, res) => {
       admin.from('indicators').select('id', { count: 'exact' }).limit(1),
     ]);
 
-    if (adminRes.error || schoolRes.error) {
-      const dbErr = adminRes.error ?? schoolRes.error;
-      const code = String(dbErr?.code ?? '');
-      const msg = String(dbErr?.message ?? '');
-      const isMissingTable =
-        code === '42P01' ||
-        code === 'PGRST205' ||
-        /relation .* does not exist|could not find the table/i.test(msg);
-      const isMissingGrant =
-        code === '42501' || /permission denied for table/i.test(msg);
-      const isInvalidKey = /invalid api key|jwt|unauthorized/i.test(msg);
-      let configWarning =
-        'Skema Supabase belum dimigrasi. Jalankan supabase/migrations/001_initial_schema_rls.sql di SQL Editor Supabase.';
-      if (isMissingGrant) {
-        configWarning =
-          'Hak akses tabel (GRANT) untuk service_role belum diberikan di Supabase. Jalankan perintah GRANT pada SQL Editor Supabase.';
-      } else if (isInvalidKey) {
-        configWarning =
-          'Kunci SUPABASE_SECRET_KEY / SUPABASE_SERVICE_ROLE_KEY ditolak oleh Supabase. Pastikan menggunakan Secret Key (sb_secret_...) atau legacy service_role key yang valid.';
-      } else if (!isMissingTable && msg) {
-        configWarning = `Koneksi Supabase bermasalah (${code || 'error'}): ${msg}`;
-      }
-      res.json({
-        ...fallback,
-        configWarning,
-      });
-      return;
+        if (adminRes.error || schoolRes.error) {
+          masterCatalogSeedChecked = false;
+          const dbErr = adminRes.error ?? schoolRes.error;
+          const code = String(dbErr?.code ?? '');
+          const msg = String(dbErr?.message ?? '');
+          const isMissingTable =
+            code === '42P01' ||
+            code === 'PGRST205' ||
+            /relation .* does not exist|could not find the table/i.test(msg);
+          const isMissingGrant =
+            code === '42501' || /permission denied for table/i.test(msg);
+          const isInvalidKey = /invalid api key|jwt|unauthorized/i.test(msg);
+          let configWarning =
+            'Skema Supabase belum dimigrasi. Jalankan supabase/migrations/001_initial_schema_rls.sql di SQL Editor Supabase.';
+          if (isMissingGrant) {
+            configWarning =
+              'Hak akses tabel (GRANT) untuk service_role belum diberikan di Supabase. Jalankan perintah GRANT pada SQL Editor Supabase.';
+          } else if (isInvalidKey) {
+            configWarning =
+              'Kunci SUPABASE_SECRET_KEY / SUPABASE_SERVICE_ROLE_KEY ditolak oleh Supabase. Pastikan menggunakan Secret Key (sb_secret_...) atau legacy service_role key yang valid.';
+          } else if (!isMissingTable && msg) {
+            configWarning = `Koneksi Supabase bermasalah (${code || 'error'}): ${msg}`;
+          }
+          return {
+            ...fallback,
+            configWarning,
+          };
+        }
+
+        const payload = {
+          hasAdmin: (adminRes.count ?? 0) > 0,
+          schoolName: schoolRes.data?.name ?? fallback.schoolName,
+          schoolTagline: schoolRes.data?.tagline ?? fallback.schoolTagline,
+          principalName:
+            String(schoolRes.data?.principal_name ?? '').trim() ||
+            fallback.principalName,
+          logoUrl: schoolRes.data?.logo_url ?? fallback.logoUrl,
+          studentCount: stuCountRes.count ?? 0,
+          indicatorCount: indCountRes.count ?? catalog.indicators.length,
+          supabaseReady: true,
+          setupConfigured: Boolean((process.env.SETUP_TOKEN ?? '').trim()),
+        };
+        bootstrapCache = {
+          payload,
+          expiresAt: Date.now() + BOOTSTRAP_CACHE_TTL_MS,
+        };
+        return payload;
+      })();
     }
 
-    res.json({
-      hasAdmin: (adminRes.count ?? 0) > 0,
-      schoolName: schoolRes.data?.name ?? fallback.schoolName,
-      schoolTagline: schoolRes.data?.tagline ?? fallback.schoolTagline,
-      principalName:
-        String(schoolRes.data?.principal_name ?? '').trim() ||
-        fallback.principalName,
-      logoUrl: schoolRes.data?.logo_url ?? fallback.logoUrl,
-      studentCount: stuCountRes.count ?? 0,
-      indicatorCount: indCountRes.count ?? catalog.indicators.length,
-      supabaseReady: true,
-      setupConfigured: Boolean((process.env.SETUP_TOKEN ?? '').trim()),
-    });
+    const payload = await bootstrapInflight;
+    bootstrapInflight = null;
+    res.json(payload);
   } catch (err) {
+    bootstrapInflight = null;
+    masterCatalogSeedChecked = false;
     res.json({
       ...fallback,
       configWarning:
@@ -775,6 +808,7 @@ app.put(
         .select('*')
         .single();
       assertDbOk('schools', upd);
+      invalidateBootstrapCache();
 
       await appendAuditLogDb(admin, {
         actorId: req.auth!.userId,

@@ -101,6 +101,20 @@
   background: #B0A389;
 }
 
+/* Defer offscreen layout/paint for snappy initial public portal load */
+.below-fold-section {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 720px;
+}
+
+.scrollbar-none {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+.scrollbar-none::-webkit-scrollbar {
+  display: none;
+}
+
 @media (prefers-reduced-motion: no-preference) {
   .fade-in {
     animation: fadeIn 200ms cubic-bezier(0.16, 1, 0.3, 1);

@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import {
   ArrowRight,
   ChevronRight,
+  ChevronDown,
   Lock,
   Globe2,
   X,
@@ -43,7 +44,6 @@ interface DailyActivityRec {
   timeRange: string;
   title: string;
   pillarLabel: string;
-  domainCode: string;
   filterKey: Exclude<ActivityFilter, 'ALL'>;
   description: string;
   homeTip: string;
@@ -57,77 +57,71 @@ const DAILY_ACTIVITIES: DailyActivityRec[] = [
     timeRange: '07.30 – 08.15',
     title: 'Penyambutan, Salam & Pembiasaan Pagi',
     pillarLabel: 'Adab & Akhlak',
-    domainCode: 'Domain E & G',
     filterKey: 'ADAB_AMANAH',
     description:
       'Anak mengucapkan salam dengan kontak mata santun, meletakkan sepatu di rak kayu masing-masing, dan merapikan tas secara mandiri sebelum masuk lingkaran pagi.',
     homeTip:
       'Biasakan salam, doa keluar rumah, dan meletakkan sepatu sejajar di teras.',
     image: NUSANTARA_IMAGES.portalPracticalLife,
-    imageAlt: 'Sudut kemandirian dan rak sepatu kayu anak usia dini',
+    imageAlt: 'Sudut kemandirian dan rak sepatu kayu anak usia dini di Haisya Pre School',
   },
   {
     id: 'act-02',
     timeRange: '08.15 – 09.15',
-    title: 'Tahfidz Ringan, Doa Harian & Muatan Lokal BTQ',
+    title: 'Tahfidz Ringan, Doa Harian & Program BTQ',
     pillarLabel: 'Tauhid',
-    domainCode: 'Domain A & H',
     filterKey: 'TAUHID',
     description:
-      'Halaqah kecil yang tenang dan hangat di atas tikar pandan untuk mengenal huruf hijaiyah, makhraj dasar, surat pendek, dan zikir pagi dengan metode keteladanan.',
+      'Halaqah kecil yang tenang dan hangat untuk mengenal huruf hijaiyah, makhraj dasar, surat pendek, dan zikir pagi dengan pendekatan lembut serta keteladanan.',
     homeTip:
       'Dampingi 10 menit membaca Iqra atau mengulang satu surat pendek setiap ba’da Maghrib.',
     image: NUSANTARA_IMAGES.portalIbadahBtq,
-    imageAlt: 'Sudut baca Iqra dan rehal kayu jati bernuansa Islam Nusantara',
+    imageAlt: 'Sudut baca Iqra dan rehal kayu bernuansa Islam Nusantara',
   },
   {
     id: 'act-03',
     timeRange: '09.15 – 10.30',
-    title: 'Eksplorasi Sensori, Geometri & Bahasa',
+    title: 'Eksplorasi Sensori, Logika & Bahasa',
     pillarLabel: 'Ilmu',
-    domainCode: 'Domain B & D',
     filterKey: 'ILMU',
     description:
       'Kegiatan manipulatif menggunakan balok kayu, manik berhitung, batu sungai halus, dan spesimen daun tropis untuk menumbuhkan logika, kosakata, dan rasa ingin tahu.',
     homeTip:
-      'Ajak anak mengelompokkan benda dapur berdasarkan warna, bentuk, atau ukuran.',
+      'Ajak anak mengelompokkan benda di rumah berdasarkan warna, bentuk, atau ukuran.',
     image: NUSANTARA_IMAGES.portalMontessoriIlmu,
-    imageAlt: 'Meja belajar sensori kayu Montessori dan spesimen daun tropis',
+    imageAlt: 'Meja belajar sensori kayu dan eksplorasi daun tropis',
   },
   {
     id: 'act-04',
     timeRange: '10.30 – 11.15',
-    title: 'Practical Life & Makan Sehat Bersama',
+    title: 'Kemandirian (Practical Life) & Makan Sehat',
     pillarLabel: 'Amanah',
-    domainCode: 'Domain E',
     filterKey: 'ADAB_AMANAH',
     description:
-      'Latihan menuang air dari kendi keramik, mencuci tangan, membaca doa sebelum makan, berbagi porsi secara adil, serta membersihkan meja setelah selesai.',
+      'Latihan menuang air dari kendi, mencuci tangan, membaca doa sebelum makan, berbagi porsi secara adil, serta membersihkan meja setelah selesai.',
     homeTip:
       'Libatkan anak menyiapkan gelas dan mengelap tumpahan air dengan tenang tanpa dimarahi.',
     image: NUSANTARA_IMAGES.characterBanner,
-    imageAlt: 'Komposisi alat belajar alami kayu, linen, dan keramik terakota',
+    imageAlt: 'Komposisi alat belajar alami kayu, linen, dan keramik hangat',
   },
   {
     id: 'act-05',
     timeRange: '11.15 – 12.00',
     title: 'Motorik Luar Ruang & Sahabat Alam',
     pillarLabel: 'Rahmah',
-    domainCode: 'Domain C & G',
     filterKey: 'RAHMAH_MOTORIK',
     description:
-      'Menjaga keseimbangan di atas pijakan kayu jati, menyiram tanaman taman, dan permainan kooperatif yang melatih empati, antre, serta kerja sama antar teman.',
+      'Menjaga keseimbangan di atas pijakan kayu, menyiram tanaman, dan permainan kooperatif yang melatih empati, antre, serta kerja sama antar teman.',
     homeTip:
       'Luangkan 20 menit bermain di luar ruangan atau merawat satu tanaman kecil bersama.',
     image: NUSANTARA_IMAGES.portalOutdoorMotorik,
-    imageAlt: 'Taman bermain kayu tropis dan jalur batu sungai edukatif',
+    imageAlt: 'Taman bermain kayu tropis dan jalur keseimbangan edukatif',
   },
   {
     id: 'act-06',
     timeRange: '12.00 – 12.45',
     title: 'Seni Kriya Nusantara & Refleksi Pulang',
     pillarLabel: 'Ilmu & Rahmah',
-    domainCode: 'Domain C & D',
     filterKey: 'RAHMAH_MOTORIK',
     description:
       'Berkarya dengan cap daun tropis, pigmen alami tanah liat, dan anyaman bambu sederhana, ditutup dengan cerita akhlak, syukur hari ini, dan doa pulang.',
@@ -206,19 +200,86 @@ const THREE_CHARACTERS = [
     number: '01',
     title: 'Islamic Heritage',
     description:
-      'Menghadirkan nilai Islam secara bermartabat melalui geometri ruang, adab keseharian, dan pembiasaan ibadah yang menggembirakan.',
+      'Menghadirkan nilai Islam secara bermartabat melalui adab keseharian, pengenalan tauhid, dan pembiasaan ibadah yang menggembirakan.',
   },
   {
     number: '02',
     title: 'Contemporary Education',
     description:
-      'Pembelajaran berbasis observasi nyata, pelaporan terstruktur digital, dan dokumentasi tumbuh kembang yang transparan bagi orang tua.',
+      'Pembelajaran berbasis observasi nyata, stimulasi bertahap sesuai usia, dan pelaporan tumbuh kembang yang mudah dipahami orang tua.',
   },
   {
     number: '03',
     title: 'Nusantara Identity',
     description:
-      'Berakar pada kelembutan budi pekerti, kehangatan kayu dan alam tropis Indonesia, serta kekayaan kearifan lokal Nusantara.',
+      'Berakar pada kelembutan budi pekerti, kehangatan ruang belajar tropis Indonesia, serta kekayaan kearifan lokal Nusantara.',
+  },
+];
+
+const REPORT_JOURNEY_STEPS = [
+  {
+    number: '01',
+    title: 'Observasi Harian',
+    description:
+      'Guru mencatat momen penting, adab, kehadiran, serta interaksi belajar anak secara hangat tanpa mengganggu waktu bermainnya.',
+  },
+  {
+    number: '02',
+    title: 'Evaluasi Mingguan',
+    description:
+      'Ringkasan perkembangan mingguan membantu orang tua mengetahui hal yang sudah berkembang dan stimulasi ringan yang bisa dilanjutkan di rumah.',
+  },
+  {
+    number: '03',
+    title: 'Rekap Bulanan',
+    description:
+      'Potret menyeluruh pada 7 aspek tumbuh kembang dan muatan lokal BTQ agar kekuatan maupun kebutuhan pendampingan anak terbaca sejak dini.',
+  },
+  {
+    number: '04',
+    title: 'Raport Semester Siap Cetak',
+    description:
+      'Dokumen raport resmi 10 halaman dengan narasi personal guru dan pengesahan Kepala Sekolah yang dapat dibaca dan dicetak orang tua melalui Portal Internal.',
+  },
+];
+
+const DEVELOPMENT_ASPECTS = [
+  { code: 'A', label: 'Moral & Nilai Agama' },
+  { code: 'B', label: 'Sensori & Kognitif' },
+  { code: 'C', label: 'Fisik Motorik' },
+  { code: 'D', label: 'Bahasa & Komunikasi' },
+  { code: 'E', label: 'Kemandirian (Practical Life)' },
+  { code: 'G', label: 'Sosial & Emosi' },
+  { code: 'H', label: 'Muatan Lokal BTQ (Skala Khusus)', btq: true },
+];
+
+const FAQ_ITEMS = [
+  {
+    id: 'faq-01',
+    question: 'Di mana lokasi Haisya Pre School di Tangerang?',
+    answer:
+      'Haisya Pre School memiliki dua lokasi di Kecamatan Pinang, Kota Tangerang: Kampus Pusat di Jl. Patriot No.104, Sudimara Pinang (15145) dan Cabang Duta Bintaro di Komplek Duta Bintaro Cluster Ubud 1, Jl. Utama Blok G9 No.18, Kunciran (15144).',
+  },
+  {
+    id: 'faq-02',
+    question:
+      'Bagaimana sistem penilaian dan raport perkembangan anak di Haisya Pre School?',
+    answer:
+      'Perkembangan anak dipantau bertahap dari observasi harian, evaluasi mingguan, rekap bulanan, hingga raport semester siap cetak tanpa angka ranking. Penilaian menggunakan skala BB, MB, BSH, dan BSB untuk perkembangan umum, serta skala khusus BTQ yaitu Maqbul (Cukup), Jayyid (Baik), Jayyid Jiddan (Sangat Baik), dan Mumtaz (Istimewa).',
+  },
+  {
+    id: 'faq-03',
+    question:
+      'Apakah orang tua dapat memantau perkembangan dan foto kegiatan anak secara privat?',
+    answer:
+      'Ya. Demi menjaga privasi peserta didik, raport semester, catatan perkembangan, dan dokumentasi portofolio individual hanya dapat diakses oleh orang tua terdaftar melalui Portal Internal menggunakan akun masing-masing.',
+  },
+  {
+    id: 'faq-04',
+    question:
+      'Bagaimana cara menjadwalkan kunjungan atau menanyakan pendaftaran?',
+    answer:
+      'Calon orang tua dapat langsung menghubungi layanan informasi Haisya Pre School melalui WhatsApp di 0896-3682-9238 untuk informasi kelas, usia pendaftaran, serta jadwal kunjungan ke Kampus Pusat atau Cabang Duta Bintaro.',
   },
 ];
 
@@ -230,14 +291,29 @@ const FILTER_TABS: { key: ActivityFilter; label: string }[] = [
   { key: 'RAHMAH_MOTORIK', label: 'Rahmah & Motorik' },
 ];
 
+const NAV_LINKS = [
+  { href: '#latar-belakang', label: 'Profil' },
+  { href: '#pilar', label: 'Kurikulum' },
+  { href: '#alur-laporan', label: 'Raport' },
+  { href: '#aktivitas', label: 'Aktivitas' },
+  { href: '#faq', label: 'FAQ' },
+  { href: '#kontak', label: 'Lokasi' },
+];
+
 function ResilientImage({
   src,
   alt,
   className = '',
+  priority = false,
+  width,
+  height,
 }: {
   src: string;
   alt: string;
   className?: string;
+  priority?: boolean;
+  width?: number;
+  height?: number;
 }) {
   const [failed, setFailed] = useState(false);
   if (failed) {
@@ -253,6 +329,11 @@ function ResilientImage({
     <img
       src={src}
       alt={alt}
+      width={width}
+      height={height}
+      loading={priority ? 'eager' : 'lazy'}
+      decoding={priority ? 'sync' : 'async'}
+      fetchPriority={priority ? 'high' : 'auto'}
       referrerPolicy="no-referrer"
       onError={() => setFailed(true)}
       className={className}
@@ -269,6 +350,7 @@ const CAMPUS_LOCATIONS = [
     label: 'Kampus Pusat',
     listingName: 'Haisya Preschool',
     badge: 'Pusat',
+    areaNote: 'Melayani area Sudimara Pinang, Cipondoh & Pinang',
     address:
       'Jl. Patriot No.104, RT.005/RW.002, Sudimara Pinang, Kec. Pinang, Kota Tangerang, Banten 15145.',
     shareUrl: 'https://share.google/uW8FETAGxhyYPEw6G',
@@ -278,15 +360,16 @@ const CAMPUS_LOCATIONS = [
         'Haisya Preschool Jl. Patriot No.104, RT.005/RW.002, Sudimara Pinang, Kec. Pinang, Kota Tangerang, Banten 15145'
       ),
     previewImage: NUSANTARA_IMAGES.campusHero,
-    previewAlt: 'Ilustrasi konsep Kampus Pusat Haisya Preschool',
+    previewAlt: 'Ilustrasi konsep Kampus Pusat Haisya Pre School Sudimara Pinang Tangerang',
     waText:
-      'Assalamu’alaikum Haisya Pre School (Kampus Pusat - Jl. Patriot), saya ingin menanyakan informasi pendaftaran dan kunjungan.',
+      'Assalamu’alaikum Haisya Pre School (Kampus Pusat - Jl. Patriot), saya ingin menanyakan informasi pendaftaran dan jadwal kunjungan.',
   },
   {
     id: 'cabang',
     label: 'Alamat Cabang',
     listingName: 'Haisya Preschool Cabang Duta Bintaro',
     badge: 'Cabang',
+    areaNote: 'Melayani area Kunciran, Duta Bintaro & Alam Sutera sekitarnya',
     address:
       'Komplek Duta Bintaro, Cluster Ubud 1, Jl. Utama Blok G9 No.18, RT.004/RW.012, Kunciran, Kec. Pinang, Kota Tangerang, Banten 15144.',
     shareUrl: 'https://share.google/IJj13d0uJTUBQyRgi',
@@ -296,9 +379,9 @@ const CAMPUS_LOCATIONS = [
         'Haisya Preschool Cabang Duta Bintaro Komplek Duta Bintaro Cluster Ubud 1 Jl. Utama Blok G9 No.18 Kunciran Tangerang 15144'
       ),
     previewImage: NUSANTARA_IMAGES.authEditorial,
-    previewAlt: 'Ilustrasi konsep Haisya Preschool Cabang Duta Bintaro',
+    previewAlt: 'Ilustrasi konsep Haisya Pre School Cabang Duta Bintaro Kunciran Tangerang',
     waText:
-      'Assalamu’alaikum Haisya Pre School (Cabang Duta Bintaro - Cluster Ubud 1), saya ingin menanyakan informasi pendaftaran dan kunjungan.',
+      'Assalamu’alaikum Haisya Pre School (Cabang Duta Bintaro - Cluster Ubud 1), saya ingin menanyakan informasi pendaftaran dan jadwal kunjungan.',
   },
 ] as const;
 
@@ -314,11 +397,13 @@ export function PublicPortal({
   const [activityFilter, setActivityFilter] = useState<ActivityFilter>('ALL');
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [lightboxItem, setLightboxItem] = useState<PortfolioShowcaseItem | null>(null);
+  const [openFaqId, setOpenFaqId] = useState<string>(FAQ_ITEMS[0].id);
   const [waOpen, setWaOpen] = useState(false);
   const [waCampus, setWaCampus] = useState<'pusat' | 'cabang'>('pusat');
   const [waMessage, setWaMessage] = useState<string>(CAMPUS_LOCATIONS[0].waText);
   const [copiedPhone, setCopiedPhone] = useState(false);
 
+  const resolvedPrincipal = principalName || DEFAULT_PRINCIPAL_NAME;
   const activeWaHref = `https://wa.me/${WHATSAPP_E164}?text=${encodeURIComponent(waMessage)}`;
 
   const handleSelectWaCampus = (campusId: 'pusat' | 'cabang') => {
@@ -342,8 +427,17 @@ export function PublicPortal({
     return DAILY_ACTIVITIES.filter((a) => a.filterKey === activityFilter);
   }, [activityFilter]);
 
-  const scrollToSection = (id: string) => {
+  const handleAnchorClick = (
+    e: React.MouseEvent<HTMLAnchorElement>,
+    href: string
+  ) => {
+    e.preventDefault();
     setMobileNavOpen(false);
+    const id = href.replace(/^#/, '');
+    if (id === 'beranda') {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    }
     const el = document.getElementById(id);
     if (el) {
       el.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -353,62 +447,34 @@ export function PublicPortal({
   return (
     <div className="min-h-screen bg-[#F6F1E5] text-[#1E2B25] flex flex-col overflow-x-clip">
       {/* ------------------------------------------------------------------
-          TOP BAR CONTRACT — 3 Zones, Clean Single Row (Matches kopsimandiri.com clarity)
+          TOP BAR — Single Clean Row, Crawlable <a> Links
           ------------------------------------------------------------------ */}
-      <header className="sticky top-0 z-40 h-16 bg-[#FFFFFF]/95 backdrop-blur-xs border-b border-[#DFD6C3]">
+      <header className="sticky top-0 z-40 h-16 bg-[#FFFFFF]/96 border-b border-[#DFD6C3]">
         <div className="max-w-[1280px] mx-auto h-full px-4 sm:px-8 flex items-center justify-between gap-3 sm:gap-8">
-          {/* Zone 1: Single wordmark */}
           <a
             href="#beranda"
-            onClick={(e) => {
-              e.preventDefault();
-              window.scrollTo({ top: 0, behavior: 'smooth' });
-            }}
+            onClick={(e) => handleAnchorClick(e, '#beranda')}
             className="font-display text-base sm:text-lg font-semibold tracking-tight text-[#123D30] whitespace-nowrap truncate min-w-0"
           >
             {schoolName}
           </a>
 
-          {/* Zone 2: 4 clean single-line text nav links */}
-          <nav className="hidden md:flex items-center gap-7 text-[13px] font-medium text-[#45534B]">
-            <button
-              type="button"
-              onClick={() => scrollToSection('latar-belakang')}
-              className="hover:text-[#123D30] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              Latar Belakang
-            </button>
-            <button
-              type="button"
-              onClick={() => scrollToSection('pilar')}
-              className="hover:text-[#123D30] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              Pilar Pendidikan
-            </button>
-            <button
-              type="button"
-              onClick={() => scrollToSection('aktivitas')}
-              className="hover:text-[#123D30] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              Aktivitas Harian
-            </button>
-            <button
-              type="button"
-              onClick={() => scrollToSection('portofolio')}
-              className="hover:text-[#123D30] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              Portofolio
-            </button>
-            <button
-              type="button"
-              onClick={() => scrollToSection('kontak')}
-              className="hover:text-[#123D30] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              Kontak
-            </button>
+          <nav
+            aria-label="Navigasi Utama"
+            className="hidden md:flex items-center gap-6 lg:gap-7 text-[13px] font-medium text-[#45534B]"
+          >
+            {NAV_LINKS.map((link) => (
+              <a
+                key={link.href}
+                href={link.href}
+                onClick={(e) => handleAnchorClick(e, link.href)}
+                className="hover:text-[#123D30] transition-colors whitespace-nowrap shrink-0"
+              >
+                {link.label}
+              </a>
+            ))}
           </nav>
 
-          {/* Zone 3: 1 primary action → Dedicated Internal Portal */}
           <div className="flex items-center gap-2 sm:gap-3 shrink-0">
             <button
               type="button"
@@ -423,129 +489,101 @@ export function PublicPortal({
               onClick={() => setMobileNavOpen((v) => !v)}
               className="md:hidden p-2 rounded-lg text-[#123D30] hover:bg-[#F3EDE0] cursor-pointer"
               aria-label="Toggle navigasi"
+              aria-expanded={mobileNavOpen}
             >
               {mobileNavOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
             </button>
           </div>
         </div>
 
-        {/* Mobile dropdown */}
         {mobileNavOpen && (
-          <div className="md:hidden bg-white border-b border-[#DFD6C3] px-5 py-4 flex flex-col gap-2.5 text-sm font-medium text-[#1E2B25] shadow-sm">
-            <button
-              type="button"
-              onClick={() => scrollToSection('latar-belakang')}
-              className="text-left py-1.5"
-            >
-              Latar Belakang
-            </button>
-            <button
-              type="button"
-              onClick={() => scrollToSection('pilar')}
-              className="text-left py-1.5"
-            >
-              Pilar Pendidikan
-            </button>
-            <button
-              type="button"
-              onClick={() => scrollToSection('aktivitas')}
-              className="text-left py-1.5"
-            >
-              Aktivitas Harian
-            </button>
-            <button
-              type="button"
-              onClick={() => scrollToSection('portofolio')}
-              className="text-left py-1.5"
-            >
-              Portofolio
-            </button>
-            <button
-              type="button"
-              onClick={() => scrollToSection('kontak')}
-              className="text-left py-1.5"
-            >
-              Kontak &amp; Lokasi
-            </button>
-          </div>
+          <nav
+            aria-label="Navigasi Mobile"
+            className="md:hidden bg-white border-b border-[#DFD6C3] px-5 py-3 flex flex-col text-sm font-medium text-[#1E2B25] shadow-sm"
+          >
+            {NAV_LINKS.map((link) => (
+              <a
+                key={link.href}
+                href={link.href}
+                onClick={(e) => handleAnchorClick(e, link.href)}
+                className="py-2.5 border-b border-[#F2EBDC] last:border-b-0"
+              >
+                {link.label}
+              </a>
+            ))}
+          </nav>
         )}
       </header>
 
       <main id="beranda" className="flex-1">
         {/* ----------------------------------------------------------------
-            SECTION 1: HERO HIGH-EXPOSURE PAVILION
+            SECTION 1: HERO (Fast LCP, Parent-Focused Value Proposition)
             ---------------------------------------------------------------- */}
         <section className="relative bg-[#0B2920] text-white overflow-hidden">
           <ResilientImage
             src={NUSANTARA_IMAGES.campusHero}
-            alt="Paviliun pendidikan Modern Islamic Nusantara Haisya Pre School"
+            alt="Paviliun pendidikan PAUD Islam Modern Nusantara Haisya Pre School di Kota Tangerang"
+            priority
+            width={1280}
+            height={714}
             className="absolute inset-0 w-full h-full object-cover object-center"
           />
-          <div className="absolute inset-0 bg-gradient-to-r from-[#0B2920]/94 via-[#123D30]/80 to-[#123D30]/35" />
-          <div className="absolute inset-0 bg-gradient-to-t from-[#0B2920]/70 via-transparent to-transparent" />
+          <div className="absolute inset-0 bg-gradient-to-r from-[#0B2920]/94 via-[#123D30]/82 to-[#123D30]/38" />
+          <div className="absolute inset-0 bg-gradient-to-t from-[#0B2920]/72 via-transparent to-transparent" />
 
-          <div className="relative z-10 max-w-[1280px] mx-auto px-5 sm:px-8 py-14 sm:py-28 lg:py-32">
+          <div className="relative z-10 max-w-[1280px] mx-auto px-5 sm:px-8 py-14 sm:py-24 lg:py-28">
             <div className="max-w-2xl">
               <div className="flex items-center gap-3.5 mb-6">
                 <div className="bg-white rounded-xl p-1.5 shrink-0 border border-[#C5A568]/40">
                   <SafeLogo
                     src={logoUrl}
-                    alt={schoolName}
+                    alt={`Logo ${schoolName}`}
                     className="w-10 h-10 object-contain"
                   />
                 </div>
                 <span className="text-xs font-medium tracking-wide text-[#E6D4AA]">
-                  {BRAND_POSITIONING} · Modern Islamic Nusantara
+                  PAUD Islam Modern Nusantara · Pinang &amp; Duta Bintaro, Tangerang
                 </span>
               </div>
 
-              <h1 className="font-display text-3xl sm:text-5xl lg:text-[54px] font-semibold leading-[1.1] tracking-tight text-white">
-                {BRAND_STATEMENT}
+              <h1 className="font-display text-3xl sm:text-5xl lg:text-[52px] font-semibold leading-[1.1] tracking-tight text-white">
+                {schoolTagline || 'Aku Siap Masuk Sekolah'} — Beriman, Berilmu, Berakhlak
               </h1>
 
               <p className="mt-5 text-sm sm:text-base text-[#E2EBE5] leading-relaxed max-w-xl">
-                {BRAND_TAGLINE} Pendidikan anak usia dini bernuansa tropis Nusantara yang memadukan pembiasaan adab Islami, eksplorasi ilmu modern, dan pelaporan tumbuh kembang yang transparan — selaras dengan semangat {schoolTagline || 'Aku Siap Masuk Sekolah'}.
+                {BRAND_STATEMENT} Bersama {schoolName}, ananda bertumbuh dalam suasana tropis yang hangat dengan pembiasaan adab Islami, pengenalan BTQ, eksplorasi ilmu modern, serta raport perkembangan yang transparan bagi orang tua.
               </p>
 
               <div className="mt-8 flex flex-wrap items-center gap-3.5">
                 <button
                   type="button"
-                  onClick={() => scrollToSection('aktivitas')}
+                  onClick={() => {
+                    handleSelectWaCampus('pusat');
+                    setWaOpen(true);
+                  }}
                   className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-[#C5A568] text-[#14221C] text-sm font-semibold hover:bg-[#B49354] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                 >
-                  <span>Jelajahi Aktivitas Harian</span>
-                  <ArrowRight className="w-4 h-4" />
+                  <MessageCircle className="w-4 h-4" />
+                  <span>Jadwalkan Kunjungan</span>
                 </button>
-                <button
-                  type="button"
-                  onClick={onEnterInternal}
-                  className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-white/10 text-white border border-white/30 text-sm font-medium hover:bg-white/20 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                <a
+                  href="#aktivitas"
+                  onClick={(e) => handleAnchorClick(e, '#aktivitas')}
+                  className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-white/10 text-white border border-white/30 text-sm font-medium hover:bg-white/20 transition-colors whitespace-nowrap shrink-0"
                 >
-                  <Lock className="w-4 h-4 text-[#C5A568]" />
-                  <span>Akses Portal Internal</span>
-                </button>
+                  <span>Jelajahi Program Harian</span>
+                  <ArrowRight className="w-4 h-4" />
+                </a>
               </div>
             </div>
 
-            {/* Quiet grounded metrics row inside hero base */}
-            <div className="mt-14 pt-7 border-t border-white/15 grid grid-cols-2 sm:grid-cols-4 gap-6 max-w-3xl">
+            {/* Grounded trust strip */}
+            <div className="mt-12 sm:mt-14 pt-7 border-t border-white/15 grid grid-cols-2 sm:grid-cols-4 gap-6 max-w-3xl">
               <div>
                 <div className="font-mono text-2xl font-semibold text-[#C5A568] tabular-nums">
-                  {studentCount}
+                  2
                 </div>
-                <div className="text-xs text-[#D3E0D8] mt-0.5">Peserta Didik Aktif</div>
-              </div>
-              <div>
-                <div className="font-mono text-2xl font-semibold text-[#C5A568] tabular-nums">
-                  {indicatorCount}
-                </div>
-                <div className="text-xs text-[#D3E0D8] mt-0.5">Indikator Penilaian Asli</div>
-              </div>
-              <div>
-                <div className="font-mono text-2xl font-semibold text-[#C5A568] tabular-nums">
-                  7
-                </div>
-                <div className="text-xs text-[#D3E0D8] mt-0.5">Domain Asli (A–H)</div>
+                <div className="text-xs text-[#D3E0D8] mt-0.5">Lokasi Kampus Tangerang</div>
               </div>
               <div>
                 <div className="font-mono text-2xl font-semibold text-[#C5A568] tabular-nums">
@@ -553,34 +591,64 @@ export function PublicPortal({
                 </div>
                 <div className="text-xs text-[#D3E0D8] mt-0.5">Pilar Pendidikan Islam</div>
               </div>
+              <div>
+                <div className="font-mono text-2xl font-semibold text-[#C5A568] tabular-nums">
+                  7
+                </div>
+                <div className="text-xs text-[#D3E0D8] mt-0.5">Aspek Tumbuh Kembang</div>
+              </div>
+              <div>
+                <div className="font-mono text-2xl font-semibold text-[#C5A568] tabular-nums">
+                  {studentCount}
+                </div>
+                <div className="text-xs text-[#D3E0D8] mt-0.5">Peserta Didik Aktif</div>
+              </div>
             </div>
           </div>
         </section>
 
         {/* ----------------------------------------------------------------
-            SECTION 2: LATAR BELAKANG & KONSEP MODERN ISLAMIC NUSANTARA
+            SECTION 2: PROFIL LEMBAGA & SAMBUTAN KEPALA SEKOLAH
             ---------------------------------------------------------------- */}
-        <section id="latar-belakang" className="py-16 sm:py-24 bg-[#F6F1E5] bg-nusantara-ivory">
+        <section
+          id="latar-belakang"
+          className="py-16 sm:py-24 bg-[#F6F1E5] bg-nusantara-ivory"
+        >
           <div className="max-w-[1280px] mx-auto px-5 sm:px-8">
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-stretch">
-              <div className="lg:col-span-5 rounded-2xl overflow-hidden border border-[#DFD6C3] bg-[#123D30] min-h-[340px]">
+              <div className="lg:col-span-5 rounded-2xl overflow-hidden border border-[#DFD6C3] bg-[#123D30] min-h-[300px] sm:min-h-[360px]">
                 <ResilientImage
                   src={NUSANTARA_IMAGES.authEditorial}
-                  alt="Atrium belajar modern bernuansa Islam Nusantara"
-                  className="w-full h-full object-cover lg:h-full"
+                  alt="Ruang belajar modern bernuansa Islam Nusantara di Haisya Pre School"
+                  width={896}
+                  height={1200}
+                  className="w-full h-full object-cover"
                 />
               </div>
 
               <div className="lg:col-span-7 flex flex-col justify-center">
                 <div className="text-xs font-semibold text-[#267451]">
-                  Latar Belakang Lembaga
+                  Profil Lembaga · {BRAND_POSITIONING}
                 </div>
                 <h2 className="mt-2 font-display text-2xl sm:text-4xl font-semibold text-[#123D30] leading-tight">
-                  Menyiapkan Generasi Muslim yang Santun, Cerdas, dan Berakar pada Budaya Bangsa
+                  Menyiapkan Generasi Muslim yang Santun, Mandiri, dan Siap Melangkah ke Jenjang Sekolah
                 </h2>
                 <p className="mt-4 text-sm sm:text-[15px] text-[#45534B] leading-relaxed max-w-2xl">
-                  {schoolName} hadir bukan sebagai taman bermain biasa atau model pendidikan tradisional yang kaku. Kami memadukan nilai ketauhidan, metodologi observasi perkembangan anak modern, serta kehangatan ruang belajar tropis Indonesia agar setiap anak tumbuh dengan percaya diri, mandiri, dan mencintai ilmu.
+                  {schoolName} hadir di Kecamatan Pinang dan Duta Bintaro, Kota Tangerang, untuk mendampingi masa emas anak usia dini dengan penuh kasih sayang. Kami memadukan nilai ketauhidan, metode observasi perkembangan modern, serta kehangatan budaya Nusantara agar setiap anak tumbuh percaya diri dan mencintai ilmu tanpa tekanan akademik berlebih.
                 </p>
+
+                {/* Short Principal Note (builds authentic institutional trust) */}
+                <blockquote className="mt-6 pl-4 border-l-2 border-[#C5A568] text-sm text-[#35443C] leading-relaxed max-w-2xl">
+                  <p className="italic">
+                    &ldquo;Setiap anak adalah amanah yang bertumbuh dengan irama uniknya sendiri. Tugas kami bukan menyeragamkan, melainkan menyemai iman, akhlak, kemandirian, dan rasa ingin tahu melalui pendampingan yang jujur dan transparan bersama keluarga.&rdquo;
+                  </p>
+                  <footer className="mt-2 text-xs font-semibold text-[#123D30] not-italic">
+                    {resolvedPrincipal}
+                    <span className="font-normal text-[#647068]">
+                      {' '}· Kepala Sekolah {schoolName}
+                    </span>
+                  </footer>
+                </blockquote>
 
                 <NusantaraDivider tone="gold" className="my-7 max-w-md" />
 
@@ -605,9 +673,12 @@ export function PublicPortal({
         </section>
 
         {/* ----------------------------------------------------------------
-            SECTION 3: LIMA PILAR PENDIDIKAN ISLAM & TRANSPARANSI 7 DOMAIN
+            SECTION 3: LIMA PILAR PENDIDIKAN ISLAM & 7 ASPEK TUMBUH KEMBANG
             ---------------------------------------------------------------- */}
-        <section id="pilar" className="py-16 sm:py-24 bg-white border-y border-[#DFD6C3]">
+        <section
+          id="pilar"
+          className="below-fold-section py-16 sm:py-24 bg-white border-y border-[#DFD6C3]"
+        >
           <div className="max-w-[1280px] mx-auto px-5 sm:px-8">
             <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-6 mb-12">
               <div className="max-w-2xl">
@@ -618,63 +689,118 @@ export function PublicPortal({
                   Lima Pilar Pendidikan Islam
                 </h2>
                 <p className="mt-3 text-sm text-[#55635B] leading-relaxed">
-                  Kelima pilar ini menjadi ruh komunikasi, pembiasaan harian, dan pembentukan karakter — tanpa mengubah tujuh domain penilaian akademik asli yang menjadi rujukan raport semester.
+                  Kelima pilar ini menjadi ruh pembiasaan harian, komunikasi guru, dan pembentukan karakter — mendampingi tujuh aspek penilaian tumbuh kembang yang adil dan menyeluruh.
                 </p>
               </div>
               <div className="text-xs text-[#647068] max-w-sm leading-relaxed">
                 Skala <strong className="text-[#123D30]">Umum (BB · MB · BSH · BSB)</strong> dan skala{' '}
-                <strong className="text-[#123D30]">Muatan Lokal BTQ (Maqbul · Jayyid · Jayyid Jiddan · Mumtaz)</strong> dikelola secara terpisah untuk menjaga akurasi evaluasi.
+                <strong className="text-[#123D30]">BTQ (Maqbul · Jayyid · Jayyid Jiddan · Mumtaz)</strong> dicatat terpisah agar capaian ibadah maupun perkembangan umum terbaca akurat.
               </div>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-6">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-5">
               {ISLAMIC_EDUCATION_PILLARS.map((pillar) => (
                 <div
                   key={pillar.number}
-                  className="bg-[#FAF7F0] rounded-xl border border-[#DFD6C3] p-6 flex flex-col justify-between"
+                  className="bg-[#FAF7F0] rounded-xl border border-[#DFD6C3] p-6"
                 >
-                  <div>
-                    <span className="font-mono text-xs font-semibold text-[#A68649] tabular-nums">
-                      {pillar.number}.
-                    </span>
-                    <h3 className="mt-2 font-display text-lg font-semibold text-[#123D30]">
-                      {pillar.title}
-                    </h3>
-                    <p className="mt-2 text-xs text-[#55635B] leading-relaxed">
-                      {pillar.description}
-                    </p>
-                  </div>
+                  <span className="font-mono text-xs font-semibold text-[#A68649] tabular-nums">
+                    {pillar.number}.
+                  </span>
+                  <h3 className="mt-2 font-display text-lg font-semibold text-[#123D30]">
+                    {pillar.title}
+                  </h3>
+                  <p className="mt-2 text-xs text-[#55635B] leading-relaxed">
+                    {pillar.description}
+                  </p>
                 </div>
               ))}
             </div>
 
-            {/* 7 Domain transparency strip */}
             <div className="mt-10 pt-8 border-t border-[#ECE5D4] grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
               <div className="lg:col-span-4">
                 <h3 className="font-display text-lg font-semibold text-[#123D30]">
-                  Tujuh Domain Penilaian Asli
+                  Tujuh Aspek Tumbuh Kembang
                 </h3>
                 <p className="mt-1 text-xs text-[#647068] leading-relaxed">
-                  Seluruh {indicatorCount} indikator dipantau bertahap dari observasi harian, evaluasi mingguan, bulanan, hingga raport semester A4.
+                  Lebih dari {indicatorCount} indikator observasi dipantau bertahap dari kegiatan bermain dan belajar sehari-hari tanpa ranking angka.
                 </p>
               </div>
-              <div className="lg:col-span-8 flex flex-wrap gap-x-6 gap-y-2.5 text-xs text-[#35443C]">
-                <span><strong className="text-[#123D30]">A.</strong> Moral &amp; Nilai Agama</span>
-                <span><strong className="text-[#123D30]">B.</strong> Sensori &amp; Kognitif</span>
-                <span><strong className="text-[#123D30]">C.</strong> Fisik Motorik</span>
-                <span><strong className="text-[#123D30]">D.</strong> Bahasa</span>
-                <span><strong className="text-[#123D30]">E.</strong> Practical Life Skill &amp; Kemandirian</span>
-                <span><strong className="text-[#123D30]">G.</strong> Sosial Emosi</span>
-                <span><strong className="text-[#A9684A]">H.</strong> Muatan Lokal BTQ (Skala Terpisah)</span>
+              <div className="lg:col-span-8 grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-2.5 text-xs text-[#35443C]">
+                {DEVELOPMENT_ASPECTS.map((asp) => (
+                  <div key={asp.code} className="flex items-baseline gap-2">
+                    <span
+                      className={`font-mono font-semibold ${
+                        asp.btq ? 'text-[#A9684A]' : 'text-[#123D30]'
+                      }`}
+                    >
+                      {asp.code}.
+                    </span>
+                    <span className={asp.btq ? 'text-[#A9684A] font-medium' : ''}>
+                      {asp.label}
+                    </span>
+                  </div>
+                ))}
               </div>
             </div>
           </div>
         </section>
 
         {/* ----------------------------------------------------------------
-            SECTION 4: REKOMENDASI AKTIVITAS HARIAN ANAK (INTERAKTIF)
+            SECTION 4: ALUR TRANSPARANSI LAPORAN ORANG TUA (4 LANGKAH)
             ---------------------------------------------------------------- */}
-        <section id="aktivitas" className="py-16 sm:py-24 bg-[#F6F1E5]">
+        <section
+          id="alur-laporan"
+          className="below-fold-section py-16 sm:py-20 bg-[#123D30] bg-nusantara-dark text-white"
+        >
+          <div className="max-w-[1280px] mx-auto px-5 sm:px-8">
+            <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-6 mb-10">
+              <div className="max-w-2xl">
+                <div className="text-xs font-medium text-[#E6D4AA]">
+                  Kemitraan Sekolah &amp; Keluarga
+                </div>
+                <h2 className="mt-2 font-display text-2xl sm:text-4xl font-semibold text-white leading-tight">
+                  Pantau Perkembangan Ananda dengan Tenang dan Transparan
+                </h2>
+                <p className="mt-2.5 text-sm text-[#D3E0D8] leading-relaxed">
+                  Setiap orang tua memahami langkah demi langkah pertumbuhan anaknya — dari pembiasaan pagi hingga raport semester siap cetak yang disahkan Kepala Sekolah.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={onEnterInternal}
+                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-white/10 border border-white/25 text-white text-xs font-medium hover:bg-white/20 transition-colors cursor-pointer w-fit shrink-0"
+              >
+                <Lock className="w-3.5 h-3.5 text-[#E6D4AA]" />
+                <span>Masuk Portal Orang Tua</span>
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
+              {REPORT_JOURNEY_STEPS.map((step) => (
+                <div
+                  key={step.number}
+                  className="rounded-xl border border-white/15 bg-[#0B2920]/70 p-6 flex flex-col"
+                >
+                  <div className="font-mono text-xs font-semibold text-[#C5A568] tabular-nums">
+                    {step.number}.
+                  </div>
+                  <h3 className="mt-2 font-display text-lg font-semibold text-white">
+                    {step.title}
+                  </h3>
+                  <p className="mt-2 text-xs text-[#D3E0D8] leading-relaxed">
+                    {step.description}
+                  </p>
+                </div>
+              ))}
+            </div>
+          </div>
+        </section>
+
+        {/* ----------------------------------------------------------------
+            SECTION 5: AKTIVITAS HARIAN ANAK (INTERAKTIF + SCROLL MOBILE)
+            ---------------------------------------------------------------- */}
+        <section id="aktivitas" className="below-fold-section py-16 sm:py-24 bg-[#F6F1E5]">
           <div className="max-w-[1280px] mx-auto px-5 sm:px-8">
             <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-6 mb-10">
               <div className="max-w-2xl">
@@ -689,8 +815,7 @@ export function PublicPortal({
                 </p>
               </div>
 
-              {/* Interactive segmented filter tabs */}
-              <div className="flex flex-wrap items-center gap-1 p-1 bg-[#EAE2D0] rounded-lg w-fit">
+              <div className="flex flex-nowrap overflow-x-auto scrollbar-none items-center gap-1 p-1 bg-[#EAE2D0] rounded-lg max-w-full w-fit">
                 {FILTER_TABS.map((tab) => {
                   const active = activityFilter === tab.key;
                   return (
@@ -721,6 +846,8 @@ export function PublicPortal({
                     <ResilientImage
                       src={act.image}
                       alt={act.imageAlt}
+                      width={960}
+                      height={720}
                       className="w-full h-full object-cover hover:scale-[1.03] transition-transform duration-500"
                     />
                   </div>
@@ -752,9 +879,12 @@ export function PublicPortal({
         </section>
 
         {/* ----------------------------------------------------------------
-            SECTION 5: PORTOFOLIO & DOKUMENTASI PROGRAM (HIGH-EXPOSURE GALLERY)
+            SECTION 6: PORTOFOLIO & DOKUMENTASI PROGRAM
             ---------------------------------------------------------------- */}
-        <section id="portofolio" className="py-16 sm:py-24 bg-white border-t border-[#DFD6C3]">
+        <section
+          id="portofolio"
+          className="below-fold-section py-16 sm:py-24 bg-white border-t border-[#DFD6C3]"
+        >
           <div className="max-w-[1280px] mx-auto px-5 sm:px-8">
             <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-10">
               <div className="max-w-2xl">
@@ -765,7 +895,7 @@ export function PublicPortal({
                   Portofolio Pembelajaran Nusantara
                 </h2>
                 <p className="mt-2.5 text-sm text-[#55635B] leading-relaxed">
-                  Ilustrasi suasana dan konsep ruang belajar Haisya Pre School. Untuk foto dokumentasi asli dan ulasan terbaru, silakan kunjungi profil Google Kampus Pusat maupun Cabang di bagian lokasi. Demi privasi anak, portofolio individual peserta didik hanya dapat diakses melalui Portal Internal.
+                  Ilustrasi suasana dan konsep ruang belajar {schoolName}. Foto asli kegiatan &amp; ulasan terbaru tersedia di profil Google Kampus Pusat maupun Cabang Duta Bintaro. Demi privasi anak, portofolio individual hanya dapat diakses melalui Portal Internal.
                 </p>
               </div>
               <div className="text-xs text-[#7A7465] whitespace-nowrap">
@@ -779,11 +909,13 @@ export function PublicPortal({
                   key={item.id}
                   type="button"
                   onClick={() => setLightboxItem(item)}
-                  className={`${item.span} group relative rounded-2xl overflow-hidden border border-[#DFD6C3] text-left bg-[#123D30] min-h-[290px] sm:min-h-[340px] cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#123D30]`}
+                  className={`${item.span} group relative rounded-2xl overflow-hidden border border-[#DFD6C3] text-left bg-[#123D30] min-h-[260px] sm:min-h-[320px] cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#123D30]`}
                 >
                   <ResilientImage
                     src={item.image}
                     alt={item.title}
+                    width={960}
+                    height={720}
                     className="absolute inset-0 w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-500"
                   />
                   <div className="absolute inset-0 bg-gradient-to-t from-[#0B2920]/90 via-[#0B2920]/30 to-transparent" />
@@ -808,11 +940,60 @@ export function PublicPortal({
         </section>
 
         {/* ----------------------------------------------------------------
-            SECTION 5B: LOKASI KAMPUS & KONTAK RESMI (PUSAT, CABANG & WA)
+            SECTION 7: FAQ (Synced with Schema.org FAQPage JSON-LD)
+            ---------------------------------------------------------------- */}
+        <section
+          id="faq"
+          className="below-fold-section py-16 sm:py-20 bg-[#FAF7F0] border-t border-[#DFD6C3]"
+        >
+          <div className="max-w-[920px] mx-auto px-5 sm:px-8">
+            <div className="text-center mb-10">
+              <div className="text-xs font-semibold text-[#267451]">
+                Pertanyaan Umum Orang Tua
+              </div>
+              <h2 className="mt-2 font-display text-2xl sm:text-3xl font-semibold text-[#123D30]">
+                Informasi Singkat Seputar {schoolName}
+              </h2>
+            </div>
+
+            <div className="bg-white rounded-2xl border border-[#DFD6C3] divide-y divide-[#ECE5D4] overflow-hidden">
+              {FAQ_ITEMS.map((item) => {
+                const isOpen = openFaqId === item.id;
+                return (
+                  <div key={item.id}>
+                    <button
+                      type="button"
+                      onClick={() => setOpenFaqId(isOpen ? '' : item.id)}
+                      aria-expanded={isOpen}
+                      className="w-full px-5 sm:px-6 py-4 sm:py-5 flex items-center justify-between gap-4 text-left cursor-pointer hover:bg-[#FAF7F0]/70 transition-colors"
+                    >
+                      <span className="font-display text-sm sm:text-base font-semibold text-[#123D30]">
+                        {item.question}
+                      </span>
+                      <ChevronDown
+                        className={`w-4 h-4 text-[#A68649] shrink-0 transition-transform duration-200 ${
+                          isOpen ? 'rotate-180' : ''
+                        }`}
+                      />
+                    </button>
+                    {isOpen && (
+                      <div className="px-5 sm:px-6 pb-5 text-xs sm:text-sm text-[#45534B] leading-relaxed">
+                        {item.answer}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </section>
+
+        {/* ----------------------------------------------------------------
+            SECTION 8: LOKASI KAMPUS & KONTAK RESMI
             ---------------------------------------------------------------- */}
         <section
           id="kontak"
-          className="py-16 sm:py-24 bg-[#F6F1E5] bg-nusantara-ivory border-t border-[#DFD6C3]"
+          className="below-fold-section py-16 sm:py-24 bg-[#F6F1E5] bg-nusantara-ivory border-t border-[#DFD6C3]"
         >
           <div className="max-w-[1280px] mx-auto px-5 sm:px-8">
             <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-6 mb-10">
@@ -824,7 +1005,7 @@ export function PublicPortal({
                   Lokasi Kampus &amp; Kontak WhatsApp
                 </h2>
                 <p className="mt-2.5 text-sm text-[#55635B] leading-relaxed">
-                  Silakan hubungi kami untuk jadwal kunjungan sekolah, informasi program, dan konsultasi pendaftaran di Kampus Pusat maupun Cabang.
+                  Silakan hubungi kami untuk jadwal kunjungan sekolah, informasi program, dan konsultasi pendaftaran di Kampus Pusat (Sudimara Pinang) maupun Cabang Duta Bintaro (Kunciran, Kota Tangerang).
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-3 shrink-0">
@@ -869,6 +1050,8 @@ export function PublicPortal({
                     <ResilientImage
                       src={campus.previewImage}
                       alt={campus.previewAlt}
+                      width={960}
+                      height={540}
                       className="w-full h-full object-cover"
                     />
                     <div className="absolute inset-0 bg-gradient-to-t from-[#0B2920]/85 via-[#0B2920]/25 to-transparent" />
@@ -907,8 +1090,8 @@ export function PublicPortal({
                       <p className="mt-2.5 text-sm text-[#45534B] leading-relaxed">
                         {campus.address}
                       </p>
-                      <p className="mt-2 text-[11px] text-[#7A7465]">
-                        Visual di atas merupakan ilustrasi konsep. Foto asli gedung &amp; kegiatan tersedia di tautan profil Google di bawah.
+                      <p className="mt-1.5 text-[11px] text-[#7A7465]">
+                        {campus.areaNote} · Visual di atas merupakan ilustrasi konsep.
                       </p>
                     </div>
 
@@ -951,69 +1134,67 @@ export function PublicPortal({
         </section>
 
         {/* ----------------------------------------------------------------
-            SECTION 6: PEMISAHAN PORTAL PUBLIK & PORTAL INTERNAL (kopsimandiri.com model)
+            SECTION 9: PEMISAHAN PORTAL PUBLIK & PORTAL INTERNAL
             ---------------------------------------------------------------- */}
-        <section className="py-16 sm:py-24 bg-[#123D30] bg-nusantara-dark text-white">
+        <section className="below-fold-section py-16 sm:py-24 bg-[#123D30] bg-nusantara-dark text-white">
           <div className="max-w-[1280px] mx-auto px-5 sm:px-8">
             <div className="max-w-2xl mb-10">
               <div className="text-xs font-medium text-[#E6D4AA]">
-                Arsitektur Dua Portal Terpisah
+                Privasi &amp; Tata Kelola Sekolah
               </div>
               <h2 className="mt-2 font-display text-2xl sm:text-4xl font-semibold text-white leading-tight">
-                Transparan bagi Publik, Terlindungi bagi Keluarga Sekolah
+                Terbuka bagi Masyarakat, Terlindungi bagi Keluarga Sekolah
               </h2>
               <p className="mt-3 text-sm text-[#D3E0D8] leading-relaxed">
-                Mengikuti prinsip tata kelola kelembagaan yang tertib, informasi umum dan operasional akademik dipisahkan dalam dua gerbang akses berbeda.
+                Informasi profil sekolah terbuka untuk calon orang tua, sementara data peserta didik, catatan harian, foto kegiatan, dan raport semester disimpan dalam gerbang terpisah yang aman.
               </p>
             </div>
 
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-              {/* Public Portal Card */}
               <div className="rounded-2xl border border-white/15 bg-white/5 p-7 sm:p-8 flex flex-col justify-between">
                 <div>
                   <div className="flex items-center gap-2.5 text-xs font-medium text-[#E6D4AA]">
                     <Globe2 className="w-4 h-4" />
-                    <span>Akses Terbuka · Halaman Utama (/)</span>
+                    <span>Akses Terbuka · Portal Publik</span>
                   </div>
                   <h3 className="mt-3 font-display text-2xl font-semibold text-white">
-                    Portal Publik
+                    Informasi Sekolah &amp; Kunjungan
                   </h3>
                   <p className="mt-2 text-sm text-[#D3E0D8] leading-relaxed">
-                    Dapat diakses bebas oleh masyarakat, calon orang tua, dan mitra pendidikan tanpa memerlukan kata sandi.
+                    Dapat diakses bebas oleh masyarakat, calon orang tua, dan mitra pendidikan tanpa kata sandi.
                   </p>
                   <ul className="mt-5 space-y-2 text-xs text-[#E2EBE5]">
-                    <li>· Latar belakang, filosofi Modern Islamic Nusantara &amp; 5 pilar</li>
+                    <li>· Profil lembaga, filosofi Modern Islamic Nusantara &amp; 5 pilar</li>
                     <li>· Rekomendasi aktivitas harian anak &amp; saran stimulasi rumah</li>
-                    <li>· Portofolio ruang belajar &amp; struktur 7 domain penilaian</li>
+                    <li>· Alur raport transparan, lokasi dua kampus &amp; tanya jawab</li>
                   </ul>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
-                  className="mt-7 inline-flex items-center gap-1.5 text-xs font-semibold text-[#E6D4AA] hover:underline cursor-pointer w-fit"
+                <a
+                  href="#beranda"
+                  onClick={(e) => handleAnchorClick(e, '#beranda')}
+                  className="mt-7 inline-flex items-center gap-1.5 text-xs font-semibold text-[#E6D4AA] hover:underline w-fit"
                 >
                   <span>Kembali ke bagian atas</span>
                   <ChevronRight className="w-3.5 h-3.5" />
-                </button>
+                </a>
               </div>
 
-              {/* Internal Portal Card */}
               <div className="rounded-2xl border border-[#C5A568]/50 bg-[#0B2920]/85 p-7 sm:p-8 flex flex-col justify-between">
                 <div>
                   <div className="flex items-center gap-2.5 text-xs font-medium text-[#C5A568]">
                     <Lock className="w-4 h-4" />
-                    <span>Akses Terotentikasi · Portal Khusus (/internal)</span>
+                    <span>Akses Terotentikasi · Khusus Keluarga &amp; Guru</span>
                   </div>
                   <h3 className="mt-3 font-display text-2xl font-semibold text-white">
-                    Portal Internal &amp; Raport Akademik
+                    Portal Internal &amp; Raport Anak
                   </h3>
                   <p className="mt-2 text-sm text-[#D3E0D8] leading-relaxed">
-                    Khusus Super Admin, Kepala Sekolah, Guru Kelas, Guru Pendamping, dan Orang Tua terdaftar dengan pemisahan hak akses ketat.
+                    Khusus Kepala Sekolah, Guru Kelas, Guru Pendamping, Admin, dan Orang Tua terdaftar dengan perlindungan privasi data anak.
                   </p>
                   <ul className="mt-5 space-y-2 text-xs text-[#E2EBE5]">
-                    <li>· Pencatatan observasi harian, evaluasi mingguan &amp; bulanan</li>
-                    <li>· Master {indicatorCount} indikator Excel (ALL &amp; AUTO) &amp; sinkron Supabase</li>
-                    <li>· Raport semester A4 10 halaman, portofolio privat &amp; Parent Portal</li>
+                    <li>· Catatan observasi harian, evaluasi mingguan &amp; bulanan</li>
+                    <li>· Portofolio foto individual yang privat per peserta didik</li>
+                    <li>· Raport semester A4 siap cetak dengan pengesahan Kepala Sekolah</li>
                   </ul>
                 </div>
                 <div className="mt-7">
@@ -1032,7 +1213,7 @@ export function PublicPortal({
         </section>
       </main>
 
-      {/* Quiet Institutional Footer */}
+      {/* Institutional Footer */}
       <footer className="bg-[#0B2920] text-[#CBD8D0] border-t border-white/10">
         <div className="max-w-[1280px] mx-auto px-5 sm:px-8 py-12 grid grid-cols-1 md:grid-cols-12 gap-8">
           <div className="md:col-span-5">
@@ -1040,7 +1221,7 @@ export function PublicPortal({
               <div className="bg-white rounded-lg p-1 shrink-0">
                 <SafeLogo
                   src={logoUrl}
-                  alt={schoolName}
+                  alt={`Logo ${schoolName}`}
                   className="w-8 h-8 object-contain"
                 />
               </div>
@@ -1053,9 +1234,7 @@ export function PublicPortal({
             </p>
             <div className="mt-3 text-xs text-[#DFCFA8]">
               <span className="text-[#97ACA0]">Kepala Sekolah: </span>
-              <span className="font-semibold text-white">
-                {principalName || DEFAULT_PRINCIPAL_NAME}
-              </span>
+              <span className="font-semibold text-white">{resolvedPrincipal}</span>
             </div>
           </div>
 
@@ -1099,7 +1278,7 @@ export function PublicPortal({
                 className="inline-flex items-center gap-1.5 text-xs font-medium text-[#E6D4AA] hover:underline cursor-pointer"
               >
                 <Lock className="w-3.5 h-3.5" />
-                <span>Portal Internal (/internal)</span>
+                <span>Portal Internal</span>
               </button>
             </div>
           </div>
@@ -1107,15 +1286,15 @@ export function PublicPortal({
         <div className="border-t border-white/10">
           <div className="max-w-[1280px] mx-auto px-5 sm:px-8 py-4 text-[11px] text-[#97ACA0] flex flex-col sm:flex-row sm:items-center justify-between gap-2">
             <span>&copy; {new Date().getFullYear()} {schoolName}. Seluruh hak cipta dilindungi.</span>
-            <span>Modern Islamic Nusantara · Child Development &amp; Learning Report System</span>
+            <span>PAUD Islam Modern Nusantara · Kota Tangerang, Banten</span>
           </div>
         </div>
       </footer>
 
-      {/* High-exposure Portfolio Lightbox Modal */}
+      {/* Lightbox Modal */}
       {lightboxItem && (
         <div
-          className="fixed inset-0 z-50 bg-[#0B2920]/85 backdrop-blur-xs flex items-center justify-center p-4 sm:p-8"
+          className="fixed inset-0 z-50 bg-[#0B2920]/85 flex items-center justify-center p-4 sm:p-8"
           onClick={() => setLightboxItem(null)}
         >
           <div
@@ -1126,6 +1305,7 @@ export function PublicPortal({
               <ResilientImage
                 src={lightboxItem.image}
                 alt={lightboxItem.title}
+                priority
                 className="w-full max-h-[68vh] object-cover"
               />
               <button
@@ -1152,7 +1332,7 @@ export function PublicPortal({
         </div>
       )}
 
-      {/* Floating WhatsApp Button & Interactive Popup Card */}
+      {/* Floating WhatsApp Button & Popup */}
       <div className="fixed bottom-4 right-4 sm:bottom-5 sm:right-5 z-50 flex flex-col items-end gap-3">
         {waOpen && (
           <div className="w-[330px] max-w-[calc(100vw-2.5rem)] bg-white rounded-2xl border border-[#DFD6C3] shadow-[0_24px_60px_-20px_rgba(11,41,32,0.38)] overflow-hidden">

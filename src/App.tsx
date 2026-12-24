@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react';
 import {
   LayoutDashboard,
   Users,
@@ -32,35 +32,89 @@ import {
 import { supabaseClient } from './lib/supabase';
 import { DEFAULT_PRINCIPAL_NAME, NAV_ITEMS, ROLE_LABELS } from './lib/constants';
 import type { AppUser, UserRole } from './types';
-import { AuthGate } from './components/AuthGate';
 import { PublicPortal } from './components/PublicPortal';
 import { Banner, Button, Field, Modal, SafeLogo, inputCls } from './components/ui';
-import { DashboardView } from './components/DashboardView';
-import {
-  ClassesView,
-  CurriculumView,
-  IndicatorsView,
-  StudentsView,
-  TeachersView,
-} from './components/MasterDataViews';
-import {
-  DailyReportsView,
-  MonthlyReportsView,
-  WeeklyReportsView,
-} from './components/ReportsViews';
-import { SemesterReportView } from './components/SemesterReportView';
-import {
-  IdpView,
-  ParentPortalView,
-  PortfolioView,
-  TimelineView,
-} from './components/GrowthPortalViews';
-import {
-  AnalyticsView,
-  ExcelView,
-  SettingsView,
-  UsersView,
-} from './components/SystemViews';
+
+// Lazy-load AuthGate and all internal workspace modules so public portal visitors
+// never download admin tables, forms, reports, or Recharts bundles.
+const AuthGate = lazy(() =>
+  import('./components/AuthGate').then((m) => ({ default: m.AuthGate }))
+);
+const DashboardView = lazy(() =>
+  import('./components/DashboardView').then((m) => ({ default: m.DashboardView }))
+);
+const StudentsView = lazy(() =>
+  import('./components/MasterDataViews').then((m) => ({ default: m.StudentsView }))
+);
+const ClassesView = lazy(() =>
+  import('./components/MasterDataViews').then((m) => ({ default: m.ClassesView }))
+);
+const TeachersView = lazy(() =>
+  import('./components/MasterDataViews').then((m) => ({ default: m.TeachersView }))
+);
+const CurriculumView = lazy(() =>
+  import('./components/MasterDataViews').then((m) => ({ default: m.CurriculumView }))
+);
+const IndicatorsView = lazy(() =>
+  import('./components/MasterDataViews').then((m) => ({ default: m.IndicatorsView }))
+);
+const DailyReportsView = lazy(() =>
+  import('./components/ReportsViews').then((m) => ({ default: m.DailyReportsView }))
+);
+const WeeklyReportsView = lazy(() =>
+  import('./components/ReportsViews').then((m) => ({ default: m.WeeklyReportsView }))
+);
+const MonthlyReportsView = lazy(() =>
+  import('./components/ReportsViews').then((m) => ({ default: m.MonthlyReportsView }))
+);
+const SemesterReportView = lazy(() =>
+  import('./components/SemesterReportView').then((m) => ({ default: m.SemesterReportView }))
+);
+const PortfolioView = lazy(() =>
+  import('./components/GrowthPortalViews').then((m) => ({ default: m.PortfolioView }))
+);
+const TimelineView = lazy(() =>
+  import('./components/GrowthPortalViews').then((m) => ({ default: m.TimelineView }))
+);
+const IdpView = lazy(() =>
+  import('./components/GrowthPortalViews').then((m) => ({ default: m.IdpView }))
+);
+const ParentPortalView = lazy(() =>
+  import('./components/GrowthPortalViews').then((m) => ({ default: m.ParentPortalView }))
+);
+const AnalyticsView = lazy(() =>
+  import('./components/SystemViews').then((m) => ({ default: m.AnalyticsView }))
+);
+const ExcelView = lazy(() =>
+  import('./components/SystemViews').then((m) => ({ default: m.ExcelView }))
+);
+const UsersView = lazy(() =>
+  import('./components/SystemViews').then((m) => ({ default: m.UsersView }))
+);
+const SettingsView = lazy(() =>
+  import('./components/SystemViews').then((m) => ({ default: m.SettingsView }))
+);
+
+const PUBLIC_TITLE = 'Haisya Pre School Tangerang — PAUD Islam Modern Nusantara';
+const INTERNAL_TITLE = 'Portal Internal — Haisya Pre School';
+
+const DEFAULT_BOOT: BootstrapStatus = {
+  hasAdmin: true,
+  schoolName: 'Haisya Pre School',
+  schoolTagline: 'Aku Siap Masuk Sekolah',
+  principalName: DEFAULT_PRINCIPAL_NAME,
+  logoUrl: '/images/logo-haisya-sm.webp',
+  studentCount: 27,
+  indicatorCount: 92,
+};
+
+function ViewFallback() {
+  return (
+    <div className="py-16 text-center text-sm text-[#5B6860]">
+      Memuat halaman...
+    </div>
+  );
+}
 
 interface BootstrapStatus {
   hasAdmin: boolean;
@@ -97,7 +151,7 @@ const NAV_ICON_MAP: Record<string, React.ComponentType<{ className?: string }>> 
 };
 
 export default function App() {
-  const [boot, setBoot] = useState<BootstrapStatus | null>(null);
+  const [boot, setBoot] = useState<BootstrapStatus>(DEFAULT_BOOT);
   const [bootError, setBootError] = useState('');
   const [user, setUser] = useState<AppUser | null>(null);
   const [activeRole, setActiveRole] = useState<UserRole>('SUPER_ADMIN');
@@ -132,6 +186,18 @@ export default function App() {
       window.scrollTo({ top: 0, behavior: 'auto' });
     }
   }, []);
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    document.title = portalMode === 'internal' || user ? INTERNAL_TITLE : PUBLIC_TITLE;
+    const robots = document.querySelector('meta[name="robots"]');
+    if (robots) {
+      robots.setAttribute(
+        'content',
+        portalMode === 'internal' || user ? 'noindex, nofollow' : 'index, follow'
+      );
+    }
+  }, [portalMode, user]);
 
   useEffect(() => {
     const onPopState = () => {
@@ -312,7 +378,7 @@ export default function App() {
     setMobileMenuOpen(false);
   };
 
-  if (bootError) {
+  if (bootError && portalMode === 'internal') {
     return (
       <div className="min-h-screen bg-[#F6F1E5] flex items-center justify-center p-6">
         <div className="max-w-md w-full">
@@ -322,10 +388,12 @@ export default function App() {
     );
   }
 
-  if (!boot || restoringSession) {
+  // Only show loading screen when opening /internal while verifying an existing session.
+  // The public portal renders immediately (0ms wait) for instant UX & search engine crawling.
+  if (portalMode === 'internal' && restoringSession) {
     return (
       <div className="min-h-screen bg-[#F6F1E5] bg-nusantara-ivory flex items-center justify-center text-sm text-[#55635B]">
-        Memuat sistem Haisya Report...
+        Memuat portal internal...
       </div>
     );
   }
@@ -337,7 +405,7 @@ export default function App() {
           schoolName={boot.schoolName}
           schoolTagline={boot.schoolTagline}
           principalName={boot.principalName}
-          logoUrl={boot.logoUrl}
+          logoUrl="/images/logo-haisya-sm.webp"
           studentCount={boot.studentCount}
           indicatorCount={boot.indicatorCount}
           onEnterInternal={() => navigatePortal('internal')}
@@ -345,17 +413,19 @@ export default function App() {
       );
     }
     return (
-      <AuthGate
-        hasAdmin={boot.hasAdmin}
-        schoolName={boot.schoolName}
-        schoolTagline={boot.schoolTagline}
-        logoUrl={boot.logoUrl}
-        studentCount={boot.studentCount}
-        indicatorCount={boot.indicatorCount}
-        configWarning={boot.configWarning}
-        onAuthenticated={handleAuthenticated}
-        onBackToPublic={() => navigatePortal('public')}
-      />
+      <Suspense fallback={<ViewFallback />}>
+        <AuthGate
+          hasAdmin={boot.hasAdmin}
+          schoolName={boot.schoolName}
+          schoolTagline={boot.schoolTagline}
+          logoUrl={boot.logoUrl}
+          studentCount={boot.studentCount}
+          indicatorCount={boot.indicatorCount}
+          configWarning={boot.configWarning}
+          onAuthenticated={handleAuthenticated}
+          onBackToPublic={() => navigatePortal('public')}
+        />
+      </Suspense>
     );
   }
 
@@ -574,7 +644,7 @@ export default function App() {
               Menyiapkan data akademik...
             </div>
           ) : workspace ? (
-            <>
+            <Suspense fallback={<ViewFallback />}>
               {activeView === 'dashboard' && (
                 <DashboardView
                   data={workspace}
@@ -705,7 +775,7 @@ export default function App() {
                   onRefresh={loadWorkspace}
                 />
               )}
-            </>
+            </Suspense>
           ) : null}
         </main>
       </div>

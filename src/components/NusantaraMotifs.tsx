@@ -6,15 +6,15 @@ export const BRAND_STATEMENT =
 export const BRAND_TAGLINE = 'Growing with Faith, Knowledge & Akhlaq.';
 
 export const NUSANTARA_IMAGES = {
-  campusHero: '/src/assets/images/nusantara_campus_hero_1798016329487.jpg',
-  authEditorial: '/src/assets/images/nusantara_auth_editorial_1798016330265.jpg',
-  characterBanner: '/src/assets/images/nusantara_character_banner_1798016330779.jpg',
-  geometricTile: '/src/assets/images/nusantara_geometric_tile_1798016331876.jpg',
-  portalIbadahBtq: '/src/assets/images/portal_ibadah_btq_1798020404792.jpg',
-  portalMontessoriIlmu: '/src/assets/images/portal_montessori_ilmu_1798020406002.jpg',
-  portalPracticalLife: '/src/assets/images/portal_practical_life_1798020407018.jpg',
-  portalOutdoorMotorik: '/src/assets/images/portal_outdoor_motorik_1798020406389.jpg',
-  portalSeniNusantara: '/src/assets/images/portal_seni_nusantara_1798020408062.jpg',
+  campusHero: '/images/campus-hero.webp',
+  authEditorial: '/images/auth-editorial.webp',
+  characterBanner: '/images/character-banner.webp',
+  portalIbadahBtq: '/images/portal-ibadah-btq.webp',
+  portalMontessoriIlmu: '/images/portal-montessori-ilmu.webp',
+  portalPracticalLife: '/images/portal-practical-life.webp',
+  portalOutdoorMotorik: '/images/portal-outdoor-motorik.webp',
+  portalSeniNusantara: '/images/portal-seni-nusantara.webp',
+  logoSm: '/images/logo-haisya-sm.webp',
 } as const;
 
 export const ISLAMIC_EDUCATION_PILLARS = [
