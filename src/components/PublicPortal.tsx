@@ -23,11 +23,13 @@ import {
   NUSANTARA_IMAGES,
   NusantaraDivider,
 } from './NusantaraMotifs';
+import { DEFAULT_PRINCIPAL_NAME } from '../lib/constants';
 import { SafeLogo } from './ui';
 
 interface PublicPortalProps {
   schoolName: string;
   schoolTagline: string;
+  principalName?: string;
   logoUrl: string;
   studentCount: number;
   indicatorCount: number;
@@ -303,6 +305,7 @@ const CAMPUS_LOCATIONS = [
 export function PublicPortal({
   schoolName,
   schoolTagline,
+  principalName,
   logoUrl,
   studentCount,
   indicatorCount,
@@ -1048,6 +1051,12 @@ export function PublicPortal({
             <p className="mt-3 text-xs leading-relaxed text-[#B6C8BE] max-w-sm">
               {BRAND_STATEMENT} — {BRAND_TAGLINE}
             </p>
+            <div className="mt-3 text-xs text-[#DFCFA8]">
+              <span className="text-[#97ACA0]">Kepala Sekolah: </span>
+              <span className="font-semibold text-white">
+                {principalName || DEFAULT_PRINCIPAL_NAME}
+              </span>
+            </div>
           </div>
 
           <div className="md:col-span-4">

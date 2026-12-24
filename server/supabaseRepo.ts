@@ -28,7 +28,11 @@ import type {
 } from '../src/types.ts';
 import type { SessionContext } from './auth.ts';
 import { mapProfileRow } from './auth.ts';
-import { DEFAULT_SCHOOL_LOGO, loadIndicatorsCatalog } from './seedFromCsv.ts';
+import {
+  DEFAULT_PRINCIPAL_NAME,
+  DEFAULT_SCHOOL_LOGO,
+  loadIndicatorsCatalog,
+} from './seedFromCsv.ts';
 import { makeId } from './store.ts';
 import { deletePrivateStorageRefs } from './supabase.ts';
 
@@ -58,7 +62,7 @@ export function mapSchool(r: Record<string, unknown>): School {
     address: String(r.address ?? ''),
     phone: String(r.phone ?? ''),
     email: String(r.email ?? ''),
-    principalName: String(r.principal_name ?? ''),
+    principalName: String(r.principal_name ?? '').trim() || DEFAULT_PRINCIPAL_NAME,
     npsn: String(r.npsn ?? ''),
     institutionIdentity: String(r.institution_identity ?? ''),
     updatedAt: String(r.updated_at ?? ''),
@@ -425,7 +429,7 @@ export function mapAuditLog(r: Record<string, unknown>): AuditLog {
 export async function ensureMasterCatalogSeeded(admin: SupabaseClient): Promise<void> {
   const catalog = loadIndicatorsCatalog();
 
-  const schoolCheck = await admin.from('schools').select('id').limit(1);
+  const schoolCheck = await admin.from('schools').select('id, principal_name').limit(1);
   if (schoolCheck.error) return; // Table not migrated yet
   if (!schoolCheck.data || schoolCheck.data.length === 0) {
     await admin.from('schools').upsert({
@@ -437,10 +441,15 @@ export async function ensureMasterCatalogSeeded(admin: SupabaseClient): Promise<
         'Jl. Patriot No.104, RT.005/RW.002, Sudimara Pinang, Kec. Pinang, Kota Tangerang, Banten 15145.',
       phone: '0896-3682-9238',
       email: '',
-      principal_name: '',
+      principal_name: DEFAULT_PRINCIPAL_NAME,
       npsn: '',
       institution_identity: 'Lembaga Pendidikan Anak Usia Dini',
     });
+  } else if (!String(schoolCheck.data[0].principal_name ?? '').trim()) {
+    await admin
+      .from('schools')
+      .update({ principal_name: DEFAULT_PRINCIPAL_NAME })
+      .eq('id', String(schoolCheck.data[0].id));
   }
 
   const ayCheck = await admin.from('academic_years').select('id').limit(1);
@@ -735,7 +744,7 @@ export async function loadFullDatabase(
         address: '',
         phone: '',
         email: '',
-        principalName: '',
+        principalName: DEFAULT_PRINCIPAL_NAME,
         npsn: '',
         institutionIdentity: 'Lembaga Pendidikan Anak Usia Dini',
         updatedAt: new Date().toISOString(),

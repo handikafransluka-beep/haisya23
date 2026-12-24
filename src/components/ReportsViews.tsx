@@ -10,7 +10,12 @@ import {
 } from 'recharts';
 import { Plus, Upload, Printer } from 'lucide-react';
 import { apiRequest, fileToBase64, type WorkspaceData } from '../lib/api';
-import { BTQ_SCALE_ORDER, GENERAL_SCALE_ORDER, formatDateId } from '../lib/constants';
+import {
+  BTQ_SCALE_ORDER,
+  DEFAULT_PRINCIPAL_NAME,
+  GENERAL_SCALE_ORDER,
+  formatDateId,
+} from '../lib/constants';
 import {
   Banner,
   Button,
@@ -508,6 +513,13 @@ export function DailyReportsView({ data, activeSemesterId, onRefresh }: ReportsP
               })}
             </div>
           )}
+          <div className="hidden print:block pt-8 mt-6 border-t border-[#DFD6C3] text-right text-xs text-[#3B4942]">
+            <div>Mengetahui, Kepala Sekolah {data.school.name}</div>
+            <div className="h-14" />
+            <div className="font-semibold text-[#123D30]">
+              {data.school.principalName || DEFAULT_PRINCIPAL_NAME}
+            </div>
+          </div>
         </div>
       )}
     </div>
@@ -732,10 +744,17 @@ export function WeeklyReportsView({ data, activeSemesterId, onRefresh }: Reports
             onChange={(e) => setForm({ ...form, nextWeekRecommendation: e.target.value })}
           />
         </Field>
-        <div className="flex justify-end pt-2 border-t border-[#F2EBDC]">
+        <div className="flex justify-end pt-2 border-t border-[#F2EBDC] no-print">
           <Button type="submit">Simpan Laporan Mingguan</Button>
         </div>
       </form>
+      <div className="hidden print:block pt-8 mt-6 border-t border-[#DFD6C3] text-right text-xs text-[#3B4942]">
+        <div>Mengetahui, Kepala Sekolah {data.school.name}</div>
+        <div className="h-14" />
+        <div className="font-semibold text-[#123D30]">
+          {data.school.principalName || DEFAULT_PRINCIPAL_NAME}
+        </div>
+      </div>
     </div>
   );
 }
@@ -898,10 +917,17 @@ export function MonthlyReportsView({ data, activeSemesterId, onRefresh }: Report
             onChange={(e) => setForm({ ...form, teacherEvaluation: e.target.value })}
           />
         </Field>
-        <div className="flex justify-end pt-2 border-t border-[#F2EBDC]">
+        <div className="flex justify-end pt-2 border-t border-[#F2EBDC] no-print">
           <Button type="submit">Simpan Evaluasi Bulanan</Button>
         </div>
       </form>
+      <div className="hidden print:block pt-8 mt-6 border-t border-[#DFD6C3] text-right text-xs text-[#3B4942]">
+        <div>Mengetahui, Kepala Sekolah {data.school.name}</div>
+        <div className="h-14" />
+        <div className="font-semibold text-[#123D30]">
+          {data.school.principalName || DEFAULT_PRINCIPAL_NAME}
+        </div>
+      </div>
     </div>
   );
 }

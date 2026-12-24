@@ -1,5 +1,7 @@
 import type { NavItem, ReportWorkflowStatus, UserRole } from '../types';
 
+export const DEFAULT_PRINCIPAL_NAME = 'Cynthia Dwi P. Amd.';
+
 export const ROLE_LABELS: Record<UserRole, string> = {
   SUPER_ADMIN: 'Super Admin',
   KEPALA_SEKOLAH: 'Kepala Sekolah',

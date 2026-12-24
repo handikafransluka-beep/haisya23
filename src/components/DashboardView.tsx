@@ -13,7 +13,7 @@ import {
 } from 'recharts';
 import { ArrowRight, FileSpreadsheet, ClipboardCheck, FileText } from 'lucide-react';
 import type { WorkspaceData } from '../lib/api';
-import { formatDateId, WORKFLOW_LABELS } from '../lib/constants';
+import { DEFAULT_PRINCIPAL_NAME, formatDateId, WORKFLOW_LABELS } from '../lib/constants';
 import { Button, MetricBlock, PageHeader, SafeLogo, WorkflowStatusText } from './ui';
 import {
   BRAND_POSITIONING,
@@ -144,7 +144,7 @@ export function DashboardView({
           <div className="relative z-10 bg-gradient-to-r from-[#0B2920]/94 via-[#123D30]/86 to-[#123D30]/65 p-5 sm:p-9 flex flex-col sm:flex-row sm:items-center justify-between gap-5 sm:gap-6">
             <div>
               <div className="text-xs text-[#DFCFA8] font-medium">
-                {data.school.name} · {activeSem?.name ?? ''}
+                {data.school.name} · {activeSem?.name ?? ''} · Kepala Sekolah: {data.school.principalName || DEFAULT_PRINCIPAL_NAME}
               </div>
               <h1 className="mt-2 font-display text-2xl sm:text-3xl font-semibold text-white">
                 Assalamu&apos;alaikum, Wali {myChild.nickname}
@@ -212,6 +212,12 @@ export function DashboardView({
               <div className="min-w-0">
                 <div className="text-xs text-[#DFCFA8] font-medium tracking-wide">
                   {BRAND_POSITIONING} · {activeSem?.name ?? 'Semester Aktif'} · TA {activeYear?.name ?? '2025/2026'}
+                </div>
+                <div className="mt-1 text-xs text-[#CBD8D0]">
+                  Kepala Sekolah:{' '}
+                  <span className="font-semibold text-white">
+                    {data.school.principalName || DEFAULT_PRINCIPAL_NAME}
+                  </span>
                 </div>
                 <h1 className="mt-1.5 font-display text-2xl sm:text-[34px] font-semibold leading-tight text-white">
                   {data.school.name}

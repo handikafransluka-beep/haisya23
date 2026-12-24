@@ -12,7 +12,7 @@ import {
   downloadAuthenticatedFile,
   type WorkspaceData,
 } from '../lib/api';
-import { WORKFLOW_LABELS, formatDateId } from '../lib/constants';
+import { DEFAULT_PRINCIPAL_NAME, WORKFLOW_LABELS, formatDateId } from '../lib/constants';
 import type { ReportWorkflowStatus } from '../types';
 import {
   Banner,
@@ -668,7 +668,7 @@ export function SemesterReportView({
                       ['NPSN', data.school.npsn || '—'],
                       ['Alamat Sekolah', data.school.address || '—'],
                       ['Telepon / Email', `${data.school.phone || '—'} · ${data.school.email || '—'}`],
-                      ['Kepala Sekolah', data.school.principalName || '—'],
+                      ['Kepala Sekolah', data.school.principalName || DEFAULT_PRINCIPAL_NAME],
                       ['Wali Kelas', teacher?.fullName || '—'],
                     ].map(([k, v]) => (
                       <tr key={k}>
@@ -937,7 +937,7 @@ export function SemesterReportView({
                 <div className="text-[#5B6860]">Kepala Sekolah</div>
                 <div className="h-20" />
                 <div className="border-t border-[#1E2B25] pt-1 font-semibold">
-                  {data.school.principalName || '( ........................ )'}
+                  {data.school.principalName || DEFAULT_PRINCIPAL_NAME}
                 </div>
               </div>
             </div>

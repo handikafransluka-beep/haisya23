@@ -66,6 +66,7 @@ interface BootstrapStatus {
   hasAdmin: boolean;
   schoolName: string;
   schoolTagline: string;
+  principalName?: string;
   logoUrl: string;
   studentCount: number;
   indicatorCount: number;
@@ -335,6 +336,7 @@ export default function App() {
         <PublicPortal
           schoolName={boot.schoolName}
           schoolTagline={boot.schoolTagline}
+          principalName={boot.principalName}
           logoUrl={boot.logoUrl}
           studentCount={boot.studentCount}
           indicatorCount={boot.indicatorCount}

@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import express from 'express';
 import 'dotenv/config';
 import * as XLSX from 'xlsx';
@@ -22,6 +24,7 @@ import {
 import { generateStudentNarrative } from './gemini.ts';
 import { generatePostgresMigrationSql } from './postgresSchemaSql.ts';
 import {
+  DEFAULT_PRINCIPAL_NAME,
   DEFAULT_SCHOOL_LOGO,
   loadIndicatorsCatalog,
   normalizeBtqValue,
@@ -135,6 +138,7 @@ app.get('/api/auth/bootstrap-status', async (_req, res) => {
     hasAdmin: false,
     schoolName: 'Haisya Pre School',
     schoolTagline: 'Aku Siap Masuk Sekolah',
+    principalName: DEFAULT_PRINCIPAL_NAME,
     logoUrl: DEFAULT_SCHOOL_LOGO,
     studentCount: 0,
     indicatorCount: catalog.indicators.length,
@@ -167,7 +171,7 @@ app.get('/api/auth/bootstrap-status', async (_req, res) => {
         .limit(1),
       admin
         .from('schools')
-        .select('name, tagline, logo_url')
+        .select('name, tagline, logo_url, principal_name')
         .limit(1)
         .maybeSingle(),
       admin.from('students').select('id', { count: 'exact' }).limit(1),
@@ -207,6 +211,9 @@ app.get('/api/auth/bootstrap-status', async (_req, res) => {
       hasAdmin: (adminRes.count ?? 0) > 0,
       schoolName: schoolRes.data?.name ?? fallback.schoolName,
       schoolTagline: schoolRes.data?.tagline ?? fallback.schoolTagline,
+      principalName:
+        String(schoolRes.data?.principal_name ?? '').trim() ||
+        fallback.principalName,
       logoUrl: schoolRes.data?.logo_url ?? fallback.logoUrl,
       studentCount: stuCountRes.count ?? 0,
       indicatorCount: indCountRes.count ?? catalog.indicators.length,
@@ -759,7 +766,8 @@ app.put(
           address: parsed.data.address,
           phone: parsed.data.phone,
           email: parsed.data.email,
-          principal_name: parsed.data.principalName,
+          principal_name:
+            parsed.data.principalName.trim() || DEFAULT_PRINCIPAL_NAME,
           npsn: parsed.data.npsn,
           institution_identity: parsed.data.institutionIdentity,
           logo_url: logoUrl,
@@ -3270,9 +3278,24 @@ app.get(
         }
       }
 
+      const principalName = db.school.principalName || DEFAULT_PRINCIPAL_NAME;
+      const schoolInfoRows = [
+        { Keterangan: 'Nama Lembaga', Nilai: db.school.name },
+        { Keterangan: 'Tagline', Nilai: db.school.tagline },
+        { Keterangan: 'Kepala Sekolah', Nilai: principalName },
+        { Keterangan: 'NPSN', Nilai: db.school.npsn || '-' },
+        { Keterangan: 'Alamat', Nilai: db.school.address || '-' },
+        { Keterangan: 'Telepon', Nilai: db.school.phone || '-' },
+        { Keterangan: 'Email', Nilai: db.school.email || '-' },
+      ];
+      const allRowsWithPrincipal = allRows.map((row) => ({
+        ...row,
+        Kepala_Sekolah: principalName,
+      }));
       const wb = XLSX.utils.book_new();
-      XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(allRows), 'ALL');
+      XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(allRowsWithPrincipal), 'ALL');
       XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(autoRows), 'AUTO');
+      XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(schoolInfoRows), 'INFO_SEKOLAH');
       const outBuf = XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' }) as Buffer;
 
       res.setHeader(
@@ -3303,6 +3326,31 @@ app.get(
     res.setHeader(
       'Content-Disposition',
       'attachment; filename="001_initial_schema_rls.sql"'
+    );
+    res.send(sql);
+  }
+);
+
+app.get(
+  '/api/export/seed-dataset-sql',
+  requireAuth,
+  requireRoles('SUPER_ADMIN'),
+  (_req, res) => {
+    const filePath = path.resolve(
+      process.cwd(),
+      'supabase',
+      'migrations',
+      '002_seed_dataset_raport.sql'
+    );
+    if (!fs.existsSync(filePath)) {
+      res.status(404).json({ error: 'File 002_seed_dataset_raport.sql belum tersedia.' });
+      return;
+    }
+    const sql = fs.readFileSync(filePath, 'utf8');
+    res.setHeader('Content-Type', 'text/sql; charset=utf-8');
+    res.setHeader(
+      'Content-Disposition',
+      'attachment; filename="002_seed_dataset_raport.sql"'
     );
     res.send(sql);
   }

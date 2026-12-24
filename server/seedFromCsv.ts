@@ -65,3 +65,5 @@ export function normalizeBtqValue(raw: string): {
 }
 
 export const DEFAULT_SCHOOL_LOGO = '/assets/aistudio/KOP_HAISYApng_edbe720f.png';
+export const DEFAULT_PRINCIPAL_NAME = 'Cynthia Dwi P. Amd.';
+

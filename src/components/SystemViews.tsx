@@ -23,7 +23,7 @@ import {
   fileToBase64,
   type WorkspaceData,
 } from '../lib/api';
-import { ROLE_LABELS, formatDateId } from '../lib/constants';
+import { DEFAULT_PRINCIPAL_NAME, ROLE_LABELS, formatDateId } from '../lib/constants';
 import type { UserRole } from '../types';
 import {
   Banner,
@@ -595,7 +595,7 @@ export function SettingsView({ data, onRefresh }: SystemProps) {
     address: data.school.address,
     phone: data.school.phone,
     email: data.school.email,
-    principalName: data.school.principalName,
+    principalName: data.school.principalName || DEFAULT_PRINCIPAL_NAME,
     npsn: data.school.npsn,
     institutionIdentity: data.school.institutionIdentity,
     logoDataUrl: '',
@@ -642,18 +642,32 @@ export function SettingsView({ data, onRefresh }: SystemProps) {
         subtitle="Atur profil resmi sekolah, periksa & sinkronkan data ke Supabase PostgreSQL, dan tinjau jejak audit."
         actions={
           canEdit && (
-            <Button
-              variant="secondary"
-              onClick={() =>
-                downloadAuthenticatedFile(
-                  '/api/export/sql-schema',
-                  'haisya_postgresql_supabase_migration.sql'
-                )
-              }
-            >
-              <Database className="w-4 h-4" />
-              <span>Unduh SQL Supabase</span>
-            </Button>
+            <div className="flex flex-wrap gap-2">
+              <Button
+                variant="secondary"
+                onClick={() =>
+                  downloadAuthenticatedFile(
+                    '/api/export/sql-schema',
+                    '001_initial_schema_rls.sql'
+                  )
+                }
+              >
+                <Database className="w-4 h-4" />
+                <span>Unduh SQL (001)</span>
+              </Button>
+              <Button
+                variant="secondary"
+                onClick={() =>
+                  downloadAuthenticatedFile(
+                    '/api/export/seed-dataset-sql',
+                    '002_seed_dataset_raport.sql'
+                  )
+                }
+              >
+                <FileDown className="w-4 h-4" />
+                <span>Unduh Seed Dataset (002)</span>
+              </Button>
+            </div>
           )
         }
       />
