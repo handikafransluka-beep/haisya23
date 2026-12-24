@@ -36,6 +36,7 @@ import {
   getSupabaseAdminClient,
   getSupabaseAdminConfig,
   getSupabasePublicClient,
+  getSupabasePublicConfig,
   isSupabaseAdminConfigured,
   requireSupabaseAdmin,
   uploadPrivateImage,
@@ -378,9 +379,16 @@ app.post('/api/auth/login', async (req, res) => {
   const admin = getSupabaseAdminClient();
   const pub = getSupabasePublicClient();
   if (!admin || !pub) {
+    const pubCfg = getSupabasePublicConfig();
+    const admCfg = getSupabaseAdminConfig();
+    const missing: string[] = [];
+    if (!pubCfg.url) missing.push('SUPABASE_URL');
+    if (!pubCfg.publishableKey) missing.push('SUPABASE_PUBLISHABLE_KEY');
+    if (!admCfg.serviceRoleKey || admCfg.serviceRoleKey.startsWith('sb_publishable_')) {
+      missing.push('SUPABASE_SECRET_KEY / SUPABASE_SERVICE_ROLE_KEY');
+    }
     res.status(503).json({
-      error:
-        'Koneksi server Supabase belum lengkap (pastikan SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, dan SUPABASE_SECRET_KEY sudah diatur).',
+      error: `Koneksi server Supabase belum lengkap. Variabel yang belum terbaca: ${missing.join(', ')}.`,
     });
     return;
   }
