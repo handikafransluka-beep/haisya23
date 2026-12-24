@@ -163,25 +163,25 @@ export const SCALE_STYLE_MAP: Record<
   MAQBUL: {
     text: '#8F4F32',
     bg: '#F6EBE5',
-    label: 'Maqbul',
+    label: 'Maqbul (Cukup)',
     short: 'Maqbul',
   },
   JAYYID: {
     text: '#1B5E6B',
     bg: '#E3F0F2',
-    label: 'Jayyid',
+    label: 'Jayyid (Baik)',
     short: 'Jayyid',
   },
   'J. JIDDAN': {
     text: '#1E467A',
     bg: '#E4ECF5',
-    label: 'Jayyid Jiddan',
+    label: 'Jayyid Jiddan (Sangat Baik)',
     short: 'J. Jiddan',
   },
   MUMTAZ: {
     text: '#123D30',
     bg: '#D5E8DE',
-    label: 'Mumtaz',
+    label: 'Mumtaz (Istimewa)',
     short: 'Mumtaz',
   },
 };

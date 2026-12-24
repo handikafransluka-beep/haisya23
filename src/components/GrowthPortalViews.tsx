@@ -1,7 +1,12 @@
 import React, { useMemo, useState } from 'react';
 import { Upload, Plus, MessageSquare, CheckCircle2 } from 'lucide-react';
 import { apiRequest, fileToBase64, type WorkspaceData } from '../lib/api';
-import { PORTFOLIO_CATEGORIES, WORKFLOW_LABELS, formatDateId } from '../lib/constants';
+import {
+  DEFAULT_PRINCIPAL_NAME,
+  PORTFOLIO_CATEGORIES,
+  WORKFLOW_LABELS,
+  formatDateId,
+} from '../lib/constants';
 import {
   Banner,
   Button,
@@ -649,7 +654,10 @@ export function ParentPortalView({
                 {student.fullName}
               </h2>
               <p className="text-xs text-[#6B766F]">
-                {data.classes.find((c) => c.id === student.classId)?.name}
+                {data.classes.find((c) => c.id === student.classId)?.name} · Kepala Sekolah:{' '}
+                <strong className="font-medium text-[#123D30]">
+                  {data.school.principalName || DEFAULT_PRINCIPAL_NAME}
+                </strong>
               </p>
             </div>
             <span className="text-xs font-medium text-[#267451]">

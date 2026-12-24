@@ -35,7 +35,7 @@ create table if not exists public.schools (
   address text not null default '',
   phone text not null default '',
   email text not null default '',
-  principal_name text not null default '',
+  principal_name text not null default 'Cynthia Dwi P. Amd.',
   npsn text not null default '',
   institution_identity text not null default '',
   created_at timestamptz not null default now(),

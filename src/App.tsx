@@ -30,7 +30,7 @@ import {
   type WorkspaceData,
 } from './lib/api';
 import { supabaseClient } from './lib/supabase';
-import { NAV_ITEMS, ROLE_LABELS } from './lib/constants';
+import { DEFAULT_PRINCIPAL_NAME, NAV_ITEMS, ROLE_LABELS } from './lib/constants';
 import type { AppUser, UserRole } from './types';
 import { AuthGate } from './components/AuthGate';
 import { PublicPortal } from './components/PublicPortal';
@@ -447,6 +447,12 @@ export default function App() {
       <div className="p-4 border-t border-white/10 space-y-3">
         <div className="text-[11px] font-display italic text-[#DFCFA8]/90 leading-snug">
           Growing with Faith, Knowledge &amp; Akhlaq.
+        </div>
+        <div className="text-[11px] text-[#B8CEC3] leading-snug">
+          Kepala Sekolah:{' '}
+          <span className="font-medium text-white">
+            {workspace?.school.principalName || boot.principalName || DEFAULT_PRINCIPAL_NAME}
+          </span>
         </div>
         <div className="pt-2.5 border-t border-white/10 text-xs min-w-0">
           <div className="font-medium text-white truncate">{user.fullName}</div>

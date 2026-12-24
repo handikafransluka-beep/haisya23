@@ -831,6 +831,12 @@ export function MonthlyReportsView({ data, activeSemesterId, onRefresh }: Report
       <PageHeader
         title="Evaluasi Bulanan"
         subtitle="Analisis capaian kategori per domain tanpa mengonversi skala kualitatif PAUD menjadi angka akademik."
+        actions={
+          <Button variant="secondary" onClick={() => window.print()}>
+            <Printer className="w-4 h-4" />
+            <span>Cetak</span>
+          </Button>
+        }
       />
       {banner && (
         <Banner type={banner.type} message={banner.msg} onDismiss={() => setBanner(null)} />
