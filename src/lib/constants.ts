@@ -56,6 +56,12 @@ export const NAV_ITEMS: NavItem[] = [
     roles: ['SUPER_ADMIN', 'KEPALA_SEKOLAH', 'GURU_KELAS'],
   },
   {
+    id: 'attendance',
+    label: 'Absensi Harian',
+    group: 'Penilaian & Laporan',
+    roles: ['SUPER_ADMIN', 'KEPALA_SEKOLAH', 'GURU_KELAS', 'GURU_PENDAMPING'],
+  },
+  {
     id: 'daily',
     label: 'Observasi Harian',
     group: 'Penilaian & Laporan',

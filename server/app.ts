@@ -52,8 +52,12 @@ import {
   canAccessStudent,
   deleteStudentAndAssets,
   ensureMasterCatalogSeeded,
+  getAccessibleClassIds,
   getAccessibleStudentIds,
+  isMissingTableError,
   loadFullDatabase,
+  mapAttendanceRecord,
+  mapAttendanceSession,
 } from './supabaseRepo.ts';
 
 export const app = express();
@@ -734,6 +738,13 @@ app.get('/api/workspace', requireAuth, async (req: AuthedRequest, res) => {
       baselineAssessments: filterByStudent(db.baselineAssessments),
       summarySnapshots: filterByStudent(db.summarySnapshots),
       dailyReports: filterByStudent(db.dailyReports),
+      attendanceSessions: (() => {
+        const allowedClasses = getAccessibleClassIds(db, req.auth!);
+        if (allowedClasses === null) return db.attendanceSessions;
+        return db.attendanceSessions.filter((s) => allowedClasses.has(s.classId));
+      })(),
+      attendanceRecords: filterByStudent(db.attendanceRecords),
+      attendanceTablesReady: db.attendanceTablesReady ?? false,
       observations: filterByStudent(db.observations),
       weeklyReports: filterByStudent(db.weeklyReports),
       monthlyReports: filterByStudent(db.monthlyReports),
@@ -2032,6 +2043,28 @@ app.post(
       const up = await admin.from('daily_reports').upsert(row).select('*').single();
       assertDbOk('daily_reports', up);
 
+      // Keep daily_attendance synced when normalized table exists
+      if (db.attendanceTablesReady) {
+        const attId = `att_${parsed.data.studentId}_${parsed.data.date}`;
+        const existingAtt = db.attendanceRecords.find(
+          (a) => a.studentId === parsed.data.studentId && a.date === parsed.data.date
+        );
+        await admin.from('daily_attendance').upsert({
+          id: existingAtt?.id ?? attId,
+          student_id: parsed.data.studentId,
+          class_id: parsed.data.classId,
+          semester_id: parsed.data.semesterId,
+          attendance_date: parsed.data.date,
+          status: parsed.data.attendance,
+          check_in_time: existingAtt?.checkInTime ?? '',
+          note: existingAtt?.note ?? '',
+          source: 'TEACHER',
+          confirmed_by: existingAtt?.confirmedBy ?? req.auth!.userId,
+          confirmed_by_name: existingAtt?.confirmedByName || req.auth!.fullName,
+          confirmed_at: existingAtt?.confirmedAt ?? new Date().toISOString(),
+        });
+      }
+
       if (!parsed.data.id) {
         await appendAuditLogDb(admin, {
           actorId: req.auth!.userId,
@@ -2053,6 +2086,347 @@ app.post(
     } catch (err) {
       res.status(400).json({
         error: err instanceof Error ? err.message : 'Gagal menyimpan laporan harian.',
+      });
+    }
+  }
+);
+
+// =========================================================================
+// DAILY ATTENDANCE (BATCH PER CLASS, CONFIRMATION & PARENT PRE-INFO)
+// =========================================================================
+const attendanceBatchSchema = z.object({
+  classId: z.string().min(1),
+  semesterId: z.string().min(1),
+  date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  confirmSession: z.boolean().optional().default(false),
+  sessionNote: z.string().max(500).optional().default(''),
+  entries: z
+    .array(
+      z.object({
+        studentId: z.string().min(1),
+        status: z.enum(['HADIR', 'IZIN', 'SAKIT', 'ALPA']),
+        note: z.string().max(400).optional().default(''),
+        checkInTime: z.string().max(20).optional().default(''),
+      })
+    )
+    .min(1),
+});
+
+app.post(
+  '/api/attendance/batch',
+  requireAuth,
+  requireRoles('SUPER_ADMIN', 'KEPALA_SEKOLAH', 'GURU_KELAS', 'GURU_PENDAMPING'),
+  async (req: AuthedRequest, res) => {
+    const parsed = attendanceBatchSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Data absensi kelas belum lengkap atau tanggal tidak valid.' });
+      return;
+    }
+    try {
+      const admin = requireSupabaseAdmin();
+      const { db } = await loadFullDatabase(admin);
+
+      if (!canAccessClass(db, req.auth!, parsed.data.classId)) {
+        res.status(403).json({ error: 'Anda tidak memiliki akses ke kelas ini.' });
+        return;
+      }
+
+      const validStudentIds = new Set(
+        db.students
+          .filter((s) => s.classId === parsed.data.classId)
+          .map((s) => s.id)
+      );
+      const safeEntries = parsed.data.entries.filter((e) => validStudentIds.has(e.studentId));
+      if (safeEntries.length === 0) {
+        res.status(400).json({ error: 'Tidak ada peserta didik valid pada kelas ini.' });
+        return;
+      }
+
+      const nowIso = new Date().toISOString();
+      const presentCount = safeEntries.filter((e) => e.status === 'HADIR').length;
+      const izinCount = safeEntries.filter((e) => e.status === 'IZIN').length;
+      const sakitCount = safeEntries.filter((e) => e.status === 'SAKIT').length;
+      const alpaCount = safeEntries.filter((e) => e.status === 'ALPA').length;
+      const sessionId = `atts_${parsed.data.classId}_${parsed.data.date}`;
+
+      // Check if normalized tables exist
+      const attCheck = await admin.from('daily_attendance').select('id').limit(1);
+      const normalizedReady = !attCheck.error || !isMissingTableError(attCheck.error);
+
+      if (normalizedReady) {
+        const existingMap = new Map(
+          db.attendanceRecords
+            .filter((r) => r.date === parsed.data.date)
+            .map((r) => [r.studentId, r])
+        );
+
+        const upsertRows = safeEntries.map((entry) => {
+          const prev = existingMap.get(entry.studentId);
+          return {
+            id: prev?.id ?? `att_${entry.studentId}_${parsed.data.date}`,
+            student_id: entry.studentId,
+            class_id: parsed.data.classId,
+            semester_id: parsed.data.semesterId,
+            attendance_date: parsed.data.date,
+            status: entry.status,
+            check_in_time: entry.checkInTime || prev?.checkInTime || '',
+            note: entry.note,
+            source: 'TEACHER' as const,
+            confirmed_by: parsed.data.confirmSession ? req.auth!.userId : prev?.confirmedBy ?? null,
+            confirmed_by_name: parsed.data.confirmSession
+              ? req.auth!.fullName
+              : prev?.confirmedByName ?? '',
+            confirmed_at: parsed.data.confirmSession ? nowIso : prev?.confirmedAt ?? null,
+            parent_confirmed_by: prev?.parentConfirmedBy ?? null,
+            parent_confirmed_by_name: prev?.parentConfirmedByName ?? '',
+            parent_confirmed_at: prev?.parentConfirmedAt ?? null,
+            parent_note: prev?.parentNote ?? '',
+          };
+        });
+
+        const attUp = await admin
+          .from('daily_attendance')
+          .upsert(upsertRows, { onConflict: 'student_id,attendance_date' })
+          .select('*');
+        assertDbOk('daily_attendance', attUp);
+
+        const sessRow = {
+          id: sessionId,
+          class_id: parsed.data.classId,
+          semester_id: parsed.data.semesterId,
+          attendance_date: parsed.data.date,
+          status: parsed.data.confirmSession ? 'CONFIRMED' : 'OPEN',
+          confirmed_by: parsed.data.confirmSession ? req.auth!.userId : null,
+          confirmed_by_name: parsed.data.confirmSession ? req.auth!.fullName : '',
+          confirmed_at: parsed.data.confirmSession ? nowIso : null,
+          total_students: safeEntries.length,
+          present_count: presentCount,
+          izin_count: izinCount,
+          sakit_count: sakitCount,
+          alpa_count: alpaCount,
+          note: parsed.data.sessionNote,
+        };
+        const sessUp = await admin
+          .from('daily_attendance_sessions')
+          .upsert(sessRow, { onConflict: 'class_id,attendance_date' })
+          .select('*')
+          .single();
+        assertDbOk('daily_attendance_sessions', sessUp);
+
+        // Sync existing same-day daily_reports.attendance (keep notes/activities intact)
+        for (const entry of safeEntries) {
+          const existingDaily = db.dailyReports.find(
+            (r) => r.studentId === entry.studentId && r.date === parsed.data.date
+          );
+          if (existingDaily && existingDaily.attendance !== entry.status) {
+            await admin
+              .from('daily_reports')
+              .update({ attendance: entry.status })
+              .eq('id', existingDaily.id);
+          }
+        }
+
+        const clsName =
+          db.classes.find((c) => c.id === parsed.data.classId)?.name ?? parsed.data.classId;
+        await appendAuditLogDb(admin, {
+          actorId: req.auth!.userId,
+          actorName: req.auth!.fullName,
+          actorRole: req.auth!.activeRole,
+          action: parsed.data.confirmSession ? 'CONFIRM_ATTENDANCE' : 'SAVE_ATTENDANCE_DRAFT',
+          entityType: 'ATTENDANCE_SESSION',
+          entityId: sessionId,
+          summary: `${parsed.data.confirmSession ? 'Konfirmasi' : 'Draf'} absensi kelas ${clsName} tanggal ${parsed.data.date} (H:${presentCount}, I:${izinCount}, S:${sakitCount}, A:${alpaCount}).`,
+        });
+
+        res.json({
+          mode: 'normalized',
+          session: mapAttendanceSession(sessUp.data as Record<string, unknown>),
+          records: ((attUp.data ?? []) as Record<string, unknown>[]).map(mapAttendanceRecord),
+        });
+        return;
+      }
+
+      // Fallback when 003_attendance.sql has not been executed yet:
+      // Persist real attendance directly into daily_reports using deterministic IDs.
+      const fallbackRows = safeEntries.map((entry) => {
+        const existingDaily = db.dailyReports.find(
+          (r) => r.studentId === entry.studentId && r.date === parsed.data.date
+        );
+        return {
+          id: existingDaily?.id ?? `dly_att_${entry.studentId}_${parsed.data.date}`,
+          report_date: parsed.data.date,
+          student_id: entry.studentId,
+          class_id: parsed.data.classId,
+          teacher_id: req.auth!.teacherId ?? null,
+          semester_id: parsed.data.semesterId,
+          attendance: entry.status,
+          condition: existingDaily?.condition ?? '',
+          learning_activity: existingDaily?.learningActivity ?? '',
+          worship_activity: existingDaily?.worshipActivity ?? '',
+          social_interaction: existingDaily?.socialInteraction ?? '',
+          independence: existingDaily?.independence ?? '',
+          meal_status: existingDaily?.mealStatus ?? '',
+          rest_status: existingDaily?.restStatus ?? '',
+          behavior: existingDaily?.behavior ?? '',
+          teacher_notes: entry.note || existingDaily?.teacherNotes || '',
+          status: parsed.data.confirmSession ? 'SAVED' : 'DRAFT',
+        };
+      });
+      const fbUp = await admin.from('daily_reports').upsert(fallbackRows).select('*');
+      assertDbOk('daily_reports', fbUp);
+
+      res.json({
+        mode: 'fallback_daily_reports',
+        warning:
+          'Absensi tersimpan ke tabel daily_reports. Jalankan supabase/migrations/003_attendance.sql di Supabase SQL Editor untuk mengaktifkan kunci sesi & konfirmasi orang tua.',
+        summary: {
+          classId: parsed.data.classId,
+          date: parsed.data.date,
+          totalStudents: safeEntries.length,
+          presentCount,
+          izinCount,
+          sakitCount,
+          alpaCount,
+          status: parsed.data.confirmSession ? 'CONFIRMED' : 'OPEN',
+        },
+      });
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Gagal menyimpan absensi kelas.',
+      });
+    }
+  }
+);
+
+app.put(
+  '/api/attendance/session/:sessionId/reopen',
+  requireAuth,
+  requireRoles('SUPER_ADMIN', 'KEPALA_SEKOLAH', 'GURU_KELAS', 'GURU_PENDAMPING'),
+  async (req: AuthedRequest, res) => {
+    try {
+      const admin = requireSupabaseAdmin();
+      const { db } = await loadFullDatabase(admin);
+      const sess = db.attendanceSessions.find((s) => s.id === req.params.sessionId);
+      if (!sess) {
+        res.status(404).json({ error: 'Sesi absensi tidak ditemukan.' });
+        return;
+      }
+      if (!canAccessClass(db, req.auth!, sess.classId)) {
+        res.status(403).json({ error: 'Anda tidak memiliki akses membuka ulang sesi kelas ini.' });
+        return;
+      }
+      const up = await admin
+        .from('daily_attendance_sessions')
+        .update({ status: 'OPEN' })
+        .eq('id', sess.id)
+        .select('*')
+        .single();
+      assertDbOk('daily_attendance_sessions', up);
+
+      await appendAuditLogDb(admin, {
+        actorId: req.auth!.userId,
+        actorName: req.auth!.fullName,
+        actorRole: req.auth!.activeRole,
+        action: 'REOPEN_ATTENDANCE',
+        entityType: 'ATTENDANCE_SESSION',
+        entityId: sess.id,
+        summary: `Sesi absensi ${sess.id} dibuka ulang untuk pembaruan data.`,
+      });
+      res.json(mapAttendanceSession(up.data as Record<string, unknown>));
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Gagal membuka ulang sesi absensi.',
+      });
+    }
+  }
+);
+
+const parentAttendanceSchema = z.object({
+  studentId: z.string().min(1),
+  semesterId: z.string().min(1),
+  date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  status: z.enum(['HADIR', 'IZIN', 'SAKIT']),
+  note: z.string().max(400).optional().default(''),
+});
+
+app.post(
+  '/api/attendance/parent-confirm',
+  requireAuth,
+  async (req: AuthedRequest, res) => {
+    const parsed = parentAttendanceSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Data konfirmasi kehadiran orang tua belum lengkap.' });
+      return;
+    }
+    try {
+      const admin = requireSupabaseAdmin();
+      const { db } = await loadFullDatabase(admin);
+      if (!canAccessStudent(db, req.auth!, parsed.data.studentId)) {
+        res.status(403).json({ error: 'Anda tidak memiliki akses untuk peserta didik ini.' });
+        return;
+      }
+      const stu = db.students.find((s) => s.id === parsed.data.studentId);
+      if (!stu) {
+        res.status(404).json({ error: 'Peserta didik tidak ditemukan.' });
+        return;
+      }
+      if (!db.attendanceTablesReady) {
+        res.status(400).json({
+          error:
+            'Fitur konfirmasi kehadiran orang tua membutuhkan tabel baru. Admin sekolah perlu menjalankan supabase/migrations/003_attendance.sql di Supabase SQL Editor.',
+        });
+        return;
+      }
+
+      const nowIso = new Date().toISOString();
+      const prev = db.attendanceRecords.find(
+        (r) => r.studentId === stu.id && r.date === parsed.data.date
+      );
+      const row = {
+        id: prev?.id ?? `att_${stu.id}_${parsed.data.date}`,
+        student_id: stu.id,
+        class_id: stu.classId,
+        semester_id: parsed.data.semesterId,
+        attendance_date: parsed.data.date,
+        // Preserve teacher-confirmed status if already confirmed by teacher; otherwise apply parent pre-info
+        status: prev?.confirmedAt ? prev.status : parsed.data.status,
+        check_in_time: prev?.checkInTime ?? '',
+        note: prev?.note ?? '',
+        source: prev?.confirmedAt ? prev.source : 'PARENT_PREINFO',
+        confirmed_by: prev?.confirmedBy ?? null,
+        confirmed_by_name: prev?.confirmedByName ?? '',
+        confirmed_at: prev?.confirmedAt ?? null,
+        parent_confirmed_by: req.auth!.userId,
+        parent_confirmed_by_name: req.auth!.fullName,
+        parent_confirmed_at: nowIso,
+        parent_note:
+          parsed.data.note.trim() ||
+          (parsed.data.status === 'HADIR'
+            ? 'Orang tua mengonfirmasi kehadiran.'
+            : `Orang tua menginformasikan status ${parsed.data.status}.`),
+      };
+      const up = await admin
+        .from('daily_attendance')
+        .upsert(row, { onConflict: 'student_id,attendance_date' })
+        .select('*')
+        .single();
+      assertDbOk('daily_attendance', up);
+
+      // Notify homeroom teacher / school staff
+      await admin.from('notifications').insert({
+        id: makeId('ntf'),
+        target_role: 'GURU_KELAS',
+        target_user_id: null,
+        student_id: stu.id,
+        title: `Konfirmasi Kehadiran: ${stu.nickname || stu.fullName}`,
+        message: `${req.auth!.fullName} mengonfirmasi ${parsed.data.status} untuk tanggal ${parsed.data.date}${parsed.data.note ? ` — ${parsed.data.note}` : ''}.`,
+        is_read: false,
+      });
+
+      res.json(mapAttendanceRecord(up.data as Record<string, unknown>));
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Gagal mengirim konfirmasi kehadiran.',
       });
     }
   }

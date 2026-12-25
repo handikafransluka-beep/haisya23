@@ -12,6 +12,10 @@ import {
   downloadAuthenticatedFile,
   type WorkspaceData,
 } from '../lib/api';
+import {
+  getMergedAttendanceRecords,
+  getStudentAttendanceSummary,
+} from '../lib/attendance';
 import { DEFAULT_PRINCIPAL_NAME, WORKFLOW_LABELS, formatDateId } from '../lib/constants';
 import type { ReportWorkflowStatus } from '../types';
 import {
@@ -205,6 +209,11 @@ export function SemesterReportView({
       ),
     [data.portfolios, selectedStudentId, activeSemesterId]
   );
+
+  const attendanceSummary = useMemo(() => {
+    const merged = getMergedAttendanceRecords(data);
+    return getStudentAttendanceSummary(merged, selectedStudentId, activeSemesterId);
+  }, [data, selectedStudentId, activeSemesterId]);
 
   const handleGenerateAi = async () => {
     if (!student) return;
@@ -897,6 +906,43 @@ export function SemesterReportView({
             <h2 className="font-display text-xl font-bold text-[#123D30] border-b-2 border-[#123D30] pb-2">
               Rekomendasi Stimulasi, Catatan Orang Tua &amp; Pengesahan
             </h2>
+
+            <div className="border border-[#DFD6C3] rounded-lg p-4">
+              <h3 className="text-xs font-semibold text-[#123D30] uppercase tracking-wider mb-2.5">
+                Rekapitulasi Kehadiran Semester
+              </h3>
+              <div className="grid grid-cols-4 gap-2 text-center text-xs">
+                <div className="rounded bg-[#E4F1EA] py-2 border border-[#B8D5C5]/60">
+                  <div className="text-[10px] text-[#1D5C40]">Hadir</div>
+                  <div className="font-mono font-bold text-[#1D5C40]">
+                    {attendanceSummary.hadir} hari
+                  </div>
+                </div>
+                <div className="rounded bg-[#F8EFE0] py-2 border border-[#DFC080]/60">
+                  <div className="text-[10px] text-[#8C6226]">Izin</div>
+                  <div className="font-mono font-bold text-[#8C6226]">
+                    {attendanceSummary.izin} hari
+                  </div>
+                </div>
+                <div className="rounded bg-[#FEF3C7] py-2 border border-[#D97706]/30">
+                  <div className="text-[10px] text-[#B45309]">Sakit</div>
+                  <div className="font-mono font-bold text-[#B45309]">
+                    {attendanceSummary.sakit} hari
+                  </div>
+                </div>
+                <div className="rounded bg-[#F8EAE4] py-2 border border-[#B94A2F]/30">
+                  <div className="text-[10px] text-[#8F3E28]">Tanpa Ket.</div>
+                  <div className="font-mono font-bold text-[#8F3E28]">
+                    {attendanceSummary.alpa} hari
+                  </div>
+                </div>
+              </div>
+              {attendanceSummary.totalDays > 0 && (
+                <div className="text-[10px] text-[#5B6860] mt-2 text-right">
+                  Persentase kehadiran: <strong className="text-[#123D30]">{attendanceSummary.percentage}%</strong> ({attendanceSummary.totalDays} hari efektif tercatat)
+                </div>
+              )}
+            </div>
 
             <div className="border border-[#DFD6C3] rounded-lg p-5">
               <h3 className="text-xs font-semibold text-[#123D30] uppercase tracking-wider mb-2">

@@ -217,6 +217,48 @@ export interface DailyReport {
   updatedAt: string;
 }
 
+export type AttendanceStatus = 'HADIR' | 'IZIN' | 'SAKIT' | 'ALPA';
+
+export interface AttendanceSession {
+  id: string;
+  classId: string;
+  semesterId: string;
+  date: string;
+  status: 'OPEN' | 'CONFIRMED';
+  confirmedBy?: string | null;
+  confirmedByName: string;
+  confirmedAt?: string | null;
+  totalStudents: number;
+  presentCount: number;
+  izinCount: number;
+  sakitCount: number;
+  alpaCount: number;
+  note: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AttendanceRecord {
+  id: string;
+  studentId: string;
+  classId: string;
+  semesterId: string;
+  date: string;
+  status: AttendanceStatus;
+  checkInTime: string;
+  note: string;
+  source: 'TEACHER' | 'PARENT_PREINFO';
+  confirmedBy?: string | null;
+  confirmedByName: string;
+  confirmedAt?: string | null;
+  parentConfirmedBy?: string | null;
+  parentConfirmedByName: string;
+  parentConfirmedAt?: string | null;
+  parentNote: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface Observation {
   id: string;
   dailyReportId?: string | null;
@@ -415,6 +457,9 @@ export interface DatabasePayload {
   baselineAssessments: BaselineAssessment[];
   summarySnapshots: SummaryColumnSnapshot[];
   dailyReports: DailyReport[];
+  attendanceSessions: AttendanceSession[];
+  attendanceRecords: AttendanceRecord[];
+  attendanceTablesReady?: boolean;
   observations: Observation[];
   weeklyReports: WeeklyReport[];
   monthlyReports: MonthlyReport[];

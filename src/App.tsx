@@ -6,6 +6,7 @@ import {
   GraduationCap,
   BookOpen,
   ListChecks,
+  CalendarCheck2,
   ClipboardCheck,
   CalendarRange,
   BarChart3,
@@ -57,6 +58,9 @@ const CurriculumView = lazy(() =>
 );
 const IndicatorsView = lazy(() =>
   import('./components/MasterDataViews').then((m) => ({ default: m.IndicatorsView }))
+);
+const AttendanceView = lazy(() =>
+  import('./components/AttendanceView').then((m) => ({ default: m.AttendanceView }))
 );
 const DailyReportsView = lazy(() =>
   import('./components/ReportsViews').then((m) => ({ default: m.DailyReportsView }))
@@ -136,6 +140,7 @@ const NAV_ICON_MAP: Record<string, React.ComponentType<{ className?: string }>> 
   teachers: GraduationCap,
   curriculum: BookOpen,
   indicators: ListChecks,
+  attendance: CalendarCheck2,
   daily: ClipboardCheck,
   weekly: CalendarRange,
   monthly: BarChart3,
@@ -688,11 +693,19 @@ export default function App() {
                   onRefresh={loadWorkspace}
                 />
               )}
+              {activeView === 'attendance' && (
+                <AttendanceView
+                  data={workspace}
+                  activeSemesterId={activeSemesterId}
+                  onRefresh={loadWorkspace}
+                />
+              )}
               {activeView === 'daily' && (
                 <DailyReportsView
                   data={workspace}
                   activeSemesterId={activeSemesterId}
                   onRefresh={loadWorkspace}
+                  onOpenAttendance={() => navigateTo('attendance')}
                 />
               )}
               {activeView === 'weekly' && (

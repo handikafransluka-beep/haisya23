@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Bar,
   BarChart,
@@ -8,13 +8,19 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import { Plus, Upload, Printer, Trash2, Check, X } from 'lucide-react';
+import { Plus, Upload, Printer, Trash2, Check, X, AlertTriangle } from 'lucide-react';
 import { apiRequest, fileToBase64, type WorkspaceData } from '../lib/api';
+import {
+  ATTENDANCE_STATUS_META,
+  getLocalToday,
+  getMergedAttendanceRecords,
+} from '../lib/attendance';
 import {
   DEFAULT_PRINCIPAL_NAME,
   formatDateId,
 } from '../lib/constants';
 import { AssessmentOptionCards } from './AssessmentOptionCards';
+import { PreTeachingAttendanceBanner } from './AttendanceView';
 import {
   Banner,
   Button,
@@ -30,17 +36,23 @@ interface ReportsProps {
   data: WorkspaceData;
   activeSemesterId: string;
   onRefresh: () => Promise<void>;
+  onOpenAttendance?: () => void;
 }
 
 /* ========================================================================
    1. DAILY REPORTS & INDICATOR OBSERVATIONS
    ======================================================================== */
-export function DailyReportsView({ data, activeSemesterId, onRefresh }: ReportsProps) {
+export function DailyReportsView({
+  data,
+  activeSemesterId,
+  onRefresh,
+  onOpenAttendance,
+}: ReportsProps) {
   const [tab, setTab] = useState<'observation' | 'daily' | 'history'>('observation');
   const [banner, setBanner] = useState<{ type: 'error' | 'success'; msg: string } | null>(null);
   const [saving, setSaving] = useState(false);
 
-  const today = new Date().toISOString().slice(0, 10);
+  const today = getLocalToday();
   const [obsForm, setObsForm] = useState({
     studentId: data.students[0]?.id ?? '',
     indicatorId: data.indicators[0]?.id ?? '',
@@ -73,6 +85,25 @@ export function DailyReportsView({ data, activeSemesterId, onRefresh }: ReportsP
   const [deletingObsId, setDeletingObsId] = useState<string | null>(null);
 
   const selectedInd = data.indicators.find((i) => i.id === obsForm.indicatorId);
+  const mergedAttendance = useMemo(() => getMergedAttendanceRecords(data), [data]);
+  const obsStudentAttendance = mergedAttendance.find(
+    (r) => r.studentId === obsForm.studentId && r.date === obsForm.observedAt
+  );
+  const dailyStudentAttendance = mergedAttendance.find(
+    (r) => r.studentId === dailyForm.studentId && r.date === dailyForm.date
+  );
+
+  // Auto-prefill kehadiran on Catatan Harian from morning attendance record
+  useEffect(() => {
+    if (dailyStudentAttendance) {
+      setDailyForm((prev) =>
+        prev.attendance === dailyStudentAttendance.status
+          ? prev
+          : { ...prev, attendance: dailyStudentAttendance.status }
+      );
+    }
+  }, [dailyStudentAttendance]);
+
   const canDeleteObs =
     data.activeRole === 'SUPER_ADMIN' ||
     data.activeRole === 'KEPALA_SEKOLAH' ||
@@ -188,6 +219,14 @@ export function DailyReportsView({ data, activeSemesterId, onRefresh }: ReportsP
         subtitle="Satu catatan observasi indikator otomatis mengalir ke Laporan Mingguan, Evaluasi Bulanan, dan Raport Semester tanpa duplikasi."
       />
 
+      {onOpenAttendance && (
+        <PreTeachingAttendanceBanner
+          data={data}
+          compact
+          onOpenAttendance={onOpenAttendance}
+        />
+      )}
+
       {banner && (
         <Banner type={banner.type} message={banner.msg} onDismiss={() => setBanner(null)} />
       )}
@@ -243,6 +282,21 @@ export function DailyReportsView({ data, activeSemesterId, onRefresh }: ReportsP
               />
             </Field>
           </div>
+
+          {obsStudentAttendance && obsStudentAttendance.status !== 'HADIR' && (
+            <div className="rounded-lg border border-[#DFC080] bg-[#FDF7E8] px-3.5 py-2.5 text-xs text-[#6B5427] flex items-center gap-2">
+              <AlertTriangle className="w-4 h-4 shrink-0 text-[#9A6A1E]" />
+              <span>
+                Perhatian: Peserta didik ini tercatat{' '}
+                <strong className="text-[#123D30]">
+                  {ATTENDANCE_STATUS_META[obsStudentAttendance.status].label}
+                </strong>{' '}
+                pada {formatDateId(obsForm.observedAt)}
+                {obsStudentAttendance.note ? ` (${obsStudentAttendance.note})` : ''}. Pastikan
+                observasi ini memang sesuai jadwal kegiatan susulan.
+              </span>
+            </div>
+          )}
 
           <Field
             label="Indikator Perkembangan"

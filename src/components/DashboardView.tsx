@@ -11,9 +11,16 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import { ArrowRight, FileSpreadsheet, ClipboardCheck, FileText } from 'lucide-react';
+import { ArrowRight, CalendarCheck2, FileSpreadsheet, ClipboardCheck, FileText } from 'lucide-react';
 import type { WorkspaceData } from '../lib/api';
+import {
+  ATTENDANCE_STATUS_META,
+  getLocalToday,
+  getMergedAttendanceRecords,
+  getStudentAttendanceSummary,
+} from '../lib/attendance';
 import { DEFAULT_PRINCIPAL_NAME, formatDateId, WORKFLOW_LABELS } from '../lib/constants';
+import { PreTeachingAttendanceBanner } from './AttendanceView';
 import { Button, MetricBlock, PageHeader, SafeLogo, WorkflowStatusText } from './ui';
 import {
   BRAND_POSITIONING,
@@ -129,6 +136,10 @@ export function DashboardView({
     );
     const childObs = data.observations.filter((o) => o.studentId === myChild.id);
     const childPort = data.portfolios.filter((p) => p.studentId === myChild.id);
+    const today = getLocalToday();
+    const mergedAtt = getMergedAttendanceRecords(data);
+    const todayAtt = mergedAtt.find((r) => r.studentId === myChild.id && r.date === today);
+    const attSummary = getStudentAttendanceSummary(mergedAtt, myChild.id, activeSemesterId);
     return (
       <div className="space-y-6 fade-in">
         <section className="relative overflow-hidden rounded-2xl bg-[#123D30] text-white border border-[#123D30] shadow-[0_18px_40px_-24px_rgba(11,41,32,0.5)]">
@@ -160,7 +171,12 @@ export function DashboardView({
           </div>
         </section>
 
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-5">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
+          <MetricBlock
+            label="Kehadiran Hari Ini"
+            value={todayAtt ? ATTENDANCE_STATUS_META[todayAtt.status].label : 'Belum Diabsen'}
+            meta={attSummary.totalDays > 0 ? `Semester ini: ${attSummary.percentage}% hadir` : undefined}
+          />
           <MetricBlock
             label="Status Raport Semester"
             value={childRep ? WORKFLOW_LABELS[childRep.status] : 'Belum Diterbitkan'}
@@ -234,6 +250,14 @@ export function DashboardView({
             <div className="flex flex-wrap items-center gap-2.5 shrink-0">
               <Button
                 variant="secondary"
+                onClick={() => onNavigate('attendance')}
+                className="bg-white/10 text-white border-white/25 hover:bg-white/20"
+              >
+                <CalendarCheck2 className="w-4 h-4" />
+                <span>Absensi Kelas</span>
+              </Button>
+              <Button
+                variant="secondary"
                 onClick={() => onNavigate('daily')}
                 className="bg-white/10 text-white border-white/25 hover:bg-white/20"
               >
@@ -269,6 +293,11 @@ export function DashboardView({
           </div>
         </div>
       </section>
+
+      <PreTeachingAttendanceBanner
+        data={data}
+        onOpenAttendance={() => onNavigate('attendance')}
+      />
 
       {/* KPI Strip */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-5">

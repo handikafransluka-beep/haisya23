@@ -1,6 +1,13 @@
 import React, { useMemo, useState } from 'react';
-import { Upload, Plus, MessageSquare, CheckCircle2 } from 'lucide-react';
+import { Upload, Plus, MessageSquare, CheckCircle2, CalendarCheck2 } from 'lucide-react';
 import { apiRequest, fileToBase64, type WorkspaceData } from '../lib/api';
+import {
+  ATTENDANCE_STATUS_META,
+  formatShortTime,
+  getLocalToday,
+  getMergedAttendanceRecords,
+  getStudentAttendanceSummary,
+} from '../lib/attendance';
 import {
   DEFAULT_PRINCIPAL_NAME,
   PORTFOLIO_CATEGORIES,
@@ -577,13 +584,55 @@ export function ParentPortalView({
   const [message, setMessage] = useState('');
   const [replyMap, setReplyMap] = useState<Record<string, string>>({});
   const [banner, setBanner] = useState<{ type: 'error' | 'success'; msg: string } | null>(null);
+  const [attStatus, setAttStatus] = useState<'HADIR' | 'IZIN' | 'SAKIT'>('HADIR');
+  const [attNote, setAttNote] = useState('');
+  const [attSaving, setAttSaving] = useState(false);
 
+  const today = getLocalToday();
   const student = data.students.find((s) => s.id === studentId);
   const report = data.semesterReports.find(
     (r) => r.studentId === studentId && r.semesterId === activeSemesterId
   );
   const feedbacks = data.parentFeedback.filter((f) => f.studentId === studentId);
   const isStaff = data.activeRole !== 'ORANG_TUA';
+  const mergedAtt = useMemo(() => getMergedAttendanceRecords(data), [data]);
+  const todayAtt = mergedAtt.find((r) => r.studentId === studentId && r.date === today);
+  const attSummary = useMemo(
+    () => getStudentAttendanceSummary(mergedAtt, studentId, activeSemesterId),
+    [mergedAtt, studentId, activeSemesterId]
+  );
+
+  const handleParentConfirmAttendance = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!student) return;
+    setAttSaving(true);
+    setBanner(null);
+    try {
+      await apiRequest('/api/attendance/parent-confirm', {
+        method: 'POST',
+        body: JSON.stringify({
+          studentId: student.id,
+          semesterId: activeSemesterId,
+          date: today,
+          status: attStatus,
+          note: attNote.trim(),
+        }),
+      });
+      setAttNote('');
+      setBanner({
+        type: 'success',
+        msg: 'Konfirmasi kehadiran berhasil dikirim dan diteruskan ke guru kelas.',
+      });
+      await onRefresh();
+    } catch (err) {
+      setBanner({
+        type: 'error',
+        msg: err instanceof Error ? err.message : 'Gagal mengirim konfirmasi kehadiran.',
+      });
+    } finally {
+      setAttSaving(false);
+    }
+  };
 
   const handleSendFeedback = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -658,6 +707,108 @@ export function ParentPortalView({
           ))}
         </select>
       )}
+
+      <div className="bg-white rounded-xl border border-[#DFD6C3] p-4 sm:p-6 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <h3 className="text-sm font-semibold text-[#123D30] flex items-center gap-2">
+            <CalendarCheck2 className="w-4 h-4 text-[#1D5C40]" />
+            <span>Kehadiran &amp; Konfirmasi Hari Ini ({formatDateId(today)})</span>
+          </h3>
+          {todayAtt ? (
+            <span
+              className="inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-semibold w-fit border"
+              style={{
+                backgroundColor: ATTENDANCE_STATUS_META[todayAtt.status].bg,
+                color: ATTENDANCE_STATUS_META[todayAtt.status].text,
+                borderColor: `${ATTENDANCE_STATUS_META[todayAtt.status].border}44`,
+              }}
+            >
+              {ATTENDANCE_STATUS_META[todayAtt.status].label}
+              {todayAtt.confirmedAt ? ` · Guru ${formatShortTime(todayAtt.confirmedAt)}` : ''}
+            </span>
+          ) : (
+            <span className="text-xs text-[#8C6226] font-medium">
+              Menunggu pencatatan guru kelas
+            </span>
+          )}
+        </div>
+
+        <div className="grid grid-cols-4 gap-2 text-center text-xs">
+          <div className="rounded-lg bg-[#E4F1EA] py-2 text-[#1D5C40]">
+            <div className="text-[10px]">Hadir</div>
+            <div className="font-mono font-bold">{attSummary.hadir}</div>
+          </div>
+          <div className="rounded-lg bg-[#F8EFE0] py-2 text-[#8C6226]">
+            <div className="text-[10px]">Izin</div>
+            <div className="font-mono font-bold">{attSummary.izin}</div>
+          </div>
+          <div className="rounded-lg bg-[#FEF3C7] py-2 text-[#B45309]">
+            <div className="text-[10px]">Sakit</div>
+            <div className="font-mono font-bold">{attSummary.sakit}</div>
+          </div>
+          <div className="rounded-lg bg-[#F8EAE4] py-2 text-[#8F3E28]">
+            <div className="text-[10px]">Alpa</div>
+            <div className="font-mono font-bold">{attSummary.alpa}</div>
+          </div>
+        </div>
+
+        {todayAtt?.parentConfirmedAt && (
+          <div className="text-xs text-[#1E467A] bg-[#EEF4FB] border border-[#C6DAF0] rounded-lg px-3.5 py-2 flex items-center gap-2">
+            <CheckCircle2 className="w-4 h-4 shrink-0" />
+            <span>
+              Terkonfirmasi oleh <strong>{todayAtt.parentConfirmedByName || 'Orang Tua'}</strong>{' '}
+              ({formatShortTime(todayAtt.parentConfirmedAt)})
+              {todayAtt.parentNote ? ` — ${todayAtt.parentNote}` : ''}
+            </span>
+          </div>
+        )}
+
+        <form onSubmit={handleParentConfirmAttendance} className="pt-3 border-t border-[#F2EBDC] space-y-3">
+          <div className="text-xs font-medium text-[#4B5850]">
+            Kirim konfirmasi kehadiran atau informasi Izin / Sakit hari ini:
+          </div>
+          <div className="grid grid-cols-3 gap-2 sm:max-w-sm">
+            {(['HADIR', 'IZIN', 'SAKIT'] as const).map((code) => {
+              const meta = ATTENDANCE_STATUS_META[code];
+              const active = attStatus === code;
+              return (
+                <button
+                  key={code}
+                  type="button"
+                  onClick={() => setAttStatus(code)}
+                  className={`rounded-lg py-2 text-xs font-semibold border transition-all cursor-pointer ${
+                    active ? 'text-white' : 'bg-[#FAF8F3] text-[#4B5850] border-[#DFD6C3]'
+                  }`}
+                  style={
+                    active
+                      ? { backgroundColor: meta.solidBg, borderColor: meta.solidBg }
+                      : undefined
+                  }
+                >
+                  {meta.label}
+                </button>
+              );
+            })}
+          </div>
+          <div className="flex flex-col sm:flex-row gap-2">
+            <input
+              type="text"
+              className={`${inputCls} text-xs flex-1`}
+              placeholder={
+                attStatus === 'HADIR'
+                  ? 'Catatan singkat (opsional, mis. diantar pukul 07:30)'
+                  : `Tuliskan alasan ${attStatus.toLowerCase()} (mis. demam ringan / acara keluarga)...`
+              }
+              value={attNote}
+              onChange={(e) => setAttNote(e.target.value)}
+            />
+            <Button type="submit" size="sm" disabled={attSaving}>
+              <CheckCircle2 className="w-4 h-4" />
+              <span>{attSaving ? 'Mengirim...' : 'Konfirmasi Kehadiran'}</span>
+            </Button>
+          </div>
+        </form>
+      </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
         <div className="lg:col-span-7 bg-white rounded-xl border border-[#DFD6C3] p-4 sm:p-6 space-y-4">

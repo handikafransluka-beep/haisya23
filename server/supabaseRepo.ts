@@ -4,6 +4,9 @@ import type {
   AppNotification,
   AppUser,
   AssessmentScale,
+  AttendanceRecord,
+  AttendanceSession,
+  AttendanceStatus,
   AuditLog,
   BaselineAssessment,
   ClassRoom,
@@ -50,6 +53,63 @@ export function assertDbOk<T>(
     throw new Error(`Gagal mengakses tabel ${label}: ${res.error.message}`);
   }
   return res.data;
+}
+
+export function isMissingTableError(error: { code?: string; message?: string } | null | undefined): boolean {
+  if (!error) return false;
+  return (
+    error.code === 'PGRST205' ||
+    error.code === '42P01' ||
+    /could not find the table/i.test(error.message ?? '') ||
+    /relation .* does not exist/i.test(error.message ?? '')
+  );
+}
+
+export function mapAttendanceSession(r: Record<string, unknown>): AttendanceSession {
+  return {
+    id: String(r.id),
+    classId: String(r.class_id ?? ''),
+    semesterId: String(r.semester_id ?? ''),
+    date: String(r.attendance_date ?? ''),
+    status: String(r.status) === 'CONFIRMED' ? 'CONFIRMED' : 'OPEN',
+    confirmedBy: r.confirmed_by ? String(r.confirmed_by) : null,
+    confirmedByName: String(r.confirmed_by_name ?? ''),
+    confirmedAt: r.confirmed_at ? String(r.confirmed_at) : null,
+    totalStudents: Number(r.total_students ?? 0),
+    presentCount: Number(r.present_count ?? 0),
+    izinCount: Number(r.izin_count ?? 0),
+    sakitCount: Number(r.sakit_count ?? 0),
+    alpaCount: Number(r.alpa_count ?? 0),
+    note: String(r.note ?? ''),
+    createdAt: String(r.created_at ?? ''),
+    updatedAt: String(r.updated_at ?? ''),
+  };
+}
+
+export function mapAttendanceRecord(r: Record<string, unknown>): AttendanceRecord {
+  const st = String(r.status ?? 'HADIR');
+  const status: AttendanceStatus =
+    st === 'IZIN' || st === 'SAKIT' || st === 'ALPA' ? st : 'HADIR';
+  return {
+    id: String(r.id),
+    studentId: String(r.student_id ?? ''),
+    classId: String(r.class_id ?? ''),
+    semesterId: String(r.semester_id ?? ''),
+    date: String(r.attendance_date ?? ''),
+    status,
+    checkInTime: String(r.check_in_time ?? ''),
+    note: String(r.note ?? ''),
+    source: String(r.source) === 'PARENT_PREINFO' ? 'PARENT_PREINFO' : 'TEACHER',
+    confirmedBy: r.confirmed_by ? String(r.confirmed_by) : null,
+    confirmedByName: String(r.confirmed_by_name ?? ''),
+    confirmedAt: r.confirmed_at ? String(r.confirmed_at) : null,
+    parentConfirmedBy: r.parent_confirmed_by ? String(r.parent_confirmed_by) : null,
+    parentConfirmedByName: String(r.parent_confirmed_by_name ?? ''),
+    parentConfirmedAt: r.parent_confirmed_at ? String(r.parent_confirmed_at) : null,
+    parentNote: String(r.parent_note ?? ''),
+    createdAt: String(r.created_at ?? ''),
+    updatedAt: String(r.updated_at ?? ''),
+  };
 }
 
 // Row mappers (snake_case -> camelCase)
@@ -593,6 +653,34 @@ async function fetchAllRows(
   return all;
 }
 
+async function fetchOptionalRows(
+  admin: SupabaseClient,
+  table: string,
+  orderBy?: { col: string; ascending: boolean }
+): Promise<{ ready: boolean; rows: Record<string, unknown>[] }> {
+  const all: Record<string, unknown>[] = [];
+  const pageSize = 1000;
+  let from = 0;
+  while (true) {
+    let query = admin.from(table).select('*').range(from, from + pageSize - 1);
+    if (orderBy) {
+      query = query.order(orderBy.col, { ascending: orderBy.ascending });
+    }
+    const res = await query;
+    if (res.error) {
+      if (isMissingTableError(res.error)) {
+        return { ready: false, rows: [] };
+      }
+      throw new Error(`Gagal mengakses tabel ${table}: ${res.error.message}`);
+    }
+    const rows = (res.data ?? []) as Record<string, unknown>[];
+    all.push(...rows);
+    if (rows.length < pageSize) break;
+    from += pageSize;
+  }
+  return { ready: true, rows: all };
+}
+
 export async function loadFullDatabase(
   admin: SupabaseClient
 ): Promise<{ db: DatabasePayload; users: AppUser[] }> {
@@ -614,6 +702,8 @@ export async function loadFullDatabase(
     baselineRows,
     snapshotRows,
     dailyRows,
+    attSessionsRes,
+    attRecordsRes,
     obsRows,
     weeklyRows,
     monthlyRows,
@@ -640,6 +730,8 @@ export async function loadFullDatabase(
     fetchAllRows(admin, 'baseline_assessments'),
     fetchAllRows(admin, 'summary_column_snapshots'),
     fetchAllRows(admin, 'daily_reports', { col: 'report_date', ascending: false }),
+    fetchOptionalRows(admin, 'daily_attendance_sessions', { col: 'attendance_date', ascending: false }),
+    fetchOptionalRows(admin, 'daily_attendance', { col: 'attendance_date', ascending: false }),
     fetchAllRows(admin, 'observations', { col: 'observed_at', ascending: false }),
     fetchAllRows(admin, 'weekly_reports', { col: 'week_start', ascending: false }),
     fetchAllRows(admin, 'monthly_reports', { col: 'year', ascending: false }),
@@ -772,6 +864,9 @@ export async function loadFullDatabase(
     baselineAssessments: baselineRows.map(mapBaseline),
     summarySnapshots: snapshotRows.map(mapSnapshot),
     dailyReports: dailyRows.map(mapDailyReport),
+    attendanceSessions: attSessionsRes.rows.map(mapAttendanceSession),
+    attendanceRecords: attRecordsRes.rows.map(mapAttendanceRecord),
+    attendanceTablesReady: attSessionsRes.ready && attRecordsRes.ready,
     observations: obsRows.map(mapObservation),
     weeklyReports: weeklyRows.map(mapWeeklyReport),
     monthlyReports: monthlyRows.map(mapMonthlyReport),

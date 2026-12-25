@@ -3,6 +3,8 @@ import type {
   AppNotification,
   AppUser,
   AssessmentScale,
+  AttendanceRecord,
+  AttendanceSession,
   AuditLog,
   BaselineAssessment,
   ClassRoom,
@@ -48,6 +50,9 @@ export interface WorkspaceData {
   baselineAssessments: BaselineAssessment[];
   summarySnapshots: SummaryColumnSnapshot[];
   dailyReports: DailyReport[];
+  attendanceSessions: AttendanceSession[];
+  attendanceRecords: AttendanceRecord[];
+  attendanceTablesReady?: boolean;
   observations: Observation[];
   weeklyReports: WeeklyReport[];
   monthlyReports: MonthlyReport[];
