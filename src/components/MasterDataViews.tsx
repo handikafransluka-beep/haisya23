@@ -10,8 +10,9 @@ import {
   RefreshCw,
 } from 'lucide-react';
 import { apiRequest, fileToBase64, type WorkspaceData } from '../lib/api';
-import { BTQ_SCALE_ORDER, GENERAL_SCALE_ORDER, WORKFLOW_LABELS } from '../lib/constants';
+import { WORKFLOW_LABELS } from '../lib/constants';
 import type { ClassRoom, Indicator, Student, Teacher } from '../types';
+import { AssessmentOptionCards } from './AssessmentOptionCards';
 import {
   Banner,
   Button,
@@ -1405,6 +1406,10 @@ export function IndicatorsView({ data, activeSemesterId, onRefresh }: CommonProp
   const [selectedStudentId, setSelectedStudentId] = useState(data.students[0]?.id ?? '');
   const [editingInd, setEditingInd] = useState<Indicator | null>(null);
   const [banner, setBanner] = useState<{ type: 'error' | 'success'; msg: string } | null>(null);
+  const [expandedIndId, setExpandedIndId] = useState<string | null>(null);
+  const [draftChoice, setDraftChoice] = useState<string>('');
+  const [savingIndId, setSavingIndId] = useState<string | null>(null);
+  const [pendingValues, setPendingValues] = useState<Record<string, string>>({});
 
   const canEditInd = data.activeRole === 'SUPER_ADMIN';
 
@@ -1429,7 +1434,13 @@ export function IndicatorsView({ data, activeSemesterId, onRefresh }: CommonProp
     [data.baselineAssessments, activeSemesterId]
   );
 
+  const cellKey = (indId: string) => `${selectedStudentId}:${activeSemesterId}:${indId}`;
+
   const handleCellUpdate = async (indicatorId: string, value: string) => {
+    const key = cellKey(indicatorId);
+    const prevOverride = pendingValues[key];
+    setSavingIndId(indicatorId);
+    setPendingValues((prev) => ({ ...prev, [key]: value }));
     setBanner(null);
     try {
       await apiRequest('/api/baseline-assessments', {
@@ -1441,9 +1452,27 @@ export function IndicatorsView({ data, activeSemesterId, onRefresh }: CommonProp
           value,
         }),
       });
+      setExpandedIndId(null);
+      setBanner({ type: 'success', msg: 'Nilai indikator tersimpan dan disinkronkan.' });
       await onRefresh();
     } catch (err) {
-      setBanner({ type: 'error', msg: err instanceof Error ? err.message : 'Gagal memperbarui nilai.' });
+      setPendingValues((prev) => {
+        const next = { ...prev };
+        if (prevOverride === undefined) delete next[key];
+        else next[key] = prevOverride;
+        return next;
+      });
+      setBanner({
+        type: 'error',
+        msg: err instanceof Error ? err.message : 'Gagal memperbarui nilai.',
+      });
+    } finally {
+      setSavingIndId(null);
+      setPendingValues((prev) => {
+        const next = { ...prev };
+        delete next[key];
+        return next;
+      });
     }
   };
 
@@ -1476,7 +1505,7 @@ export function IndicatorsView({ data, activeSemesterId, onRefresh }: CommonProp
     <div className="space-y-6 fade-in">
       <PageHeader
         title="Master Indikator & Matriks Penilaian"
-        subtitle="Seluruh 92 indikator asli dipertahankan utuh beserta pemetaan kolom ringkasan BTQ dan audit anomali impor."
+        subtitle={`Seluruh ${data.indicators.length} indikator asli dipertahankan utuh beserta pemetaan kolom ringkasan BTQ dan audit anomali impor.`}
       />
 
       {banner && (
@@ -1605,65 +1634,107 @@ export function IndicatorsView({ data, activeSemesterId, onRefresh }: CommonProp
       )}
 
       {tab === 'matrix' && (
-        <div className="bg-white rounded-xl border border-[#DFD6C3] overflow-hidden">
-          <div className="overflow-x-auto">
-            <table className="w-full text-sm">
-              <thead>
-                <tr className="bg-[#F6F1E5] text-left text-[11px] font-medium text-[#6B766F] border-b border-[#F2EBDC]">
-                  <th className="px-4 py-3 w-20">Kode</th>
-                  <th className="px-4 py-3">Indikator</th>
-                  <th className="px-4 py-3">Skala</th>
-                  <th className="px-4 py-3">Nilai Saat Ini</th>
-                  <th className="px-4 py-3 w-44">Ubah Nilai</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[#F0ECE2]">
-                {filteredIndicators.map((ind) => {
-                  const base = data.baselineAssessments.find(
-                    (b) =>
-                      b.studentId === selectedStudentId &&
-                      b.semesterId === activeSemesterId &&
-                      b.indicatorId === ind.id
-                  );
-                  const options =
-                    ind.scaleType === 'BTQ' ? BTQ_SCALE_ORDER : GENERAL_SCALE_ORDER;
-                  return (
-                    <tr key={ind.id} className="hover:bg-[#FAF9F5]">
-                      <td className="px-4 py-2.5 font-mono text-xs font-semibold text-[#123D30]">
+        <div className="space-y-3">
+          {filteredIndicators.map((ind) => {
+            const base = data.baselineAssessments.find(
+              (b) =>
+                b.studentId === selectedStudentId &&
+                b.semesterId === activeSemesterId &&
+                b.indicatorId === ind.id
+            );
+            const currentValue =
+              pendingValues[cellKey(ind.id)] ?? base?.normalizedValue ?? '';
+            const isOpen = expandedIndId === ind.id;
+            const isSavingThis = savingIndId === ind.id;
+
+            return (
+              <div
+                key={ind.id}
+                className={`bg-white rounded-xl border transition-colors ${
+                  isOpen ? 'border-[#123D30]' : 'border-[#DFD6C3]'
+                } overflow-hidden`}
+              >
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (isOpen) {
+                      setExpandedIndId(null);
+                    } else {
+                      setExpandedIndId(ind.id);
+                      setDraftChoice(currentValue);
+                    }
+                  }}
+                  className="w-full px-4 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-left hover:bg-[#FAF9F5] transition-colors cursor-pointer"
+                >
+                  <div className="min-w-0 flex-1 space-y-0.5">
+                    <div className="flex flex-wrap items-center gap-2 text-[11px] text-[#6B766F]">
+                      <span className="font-mono font-semibold text-[#123D30]">
                         {ind.code}
-                      </td>
-                      <td className="px-4 py-2.5 text-[#1E2B25]">{ind.title}</td>
-                      <td className="px-4 py-2.5 font-mono text-[11px] text-[#6B766F]">
-                        {ind.scaleType}
-                      </td>
-                      <td className="px-4 py-2.5">
-                        <ScaleValue value={base?.normalizedValue} />
-                        {base?.warningFlag && (
-                          <div className="text-[10px] text-[#B45309] mt-0.5">
-                            {base.warningFlag}
-                          </div>
-                        )}
-                      </td>
-                      <td className="px-4 py-2.5">
-                        <select
-                          value={base?.normalizedValue ?? ''}
-                          onChange={(e) => handleCellUpdate(ind.id, e.target.value)}
-                          className="w-full rounded-md border border-[#D4CBB7] bg-white px-2 py-1 text-xs focus:border-[#123D30] focus:outline-none"
+                      </span>
+                      <span aria-hidden="true">·</span>
+                      <span className="font-mono">
+                        {ind.scaleType === 'BTQ' ? 'Skala BTQ' : 'Skala Umum'}
+                      </span>
+                      {base?.warningFlag && (
+                        <span className="text-[#B45309] font-medium">
+                          · {base.warningFlag}
+                        </span>
+                      )}
+                    </div>
+                    <div className="text-sm font-medium text-[#1E2B25] leading-snug">
+                      {ind.title}
+                    </div>
+                  </div>
+
+                  <div className="flex items-center justify-between sm:justify-end gap-3 shrink-0">
+                    <ScaleValue value={currentValue} />
+                    <span className="text-xs font-medium text-[#123D30] whitespace-nowrap">
+                      {isSavingThis ? 'Menyimpan...' : isOpen ? 'Tutup' : 'Pilih Nilai'}
+                    </span>
+                  </div>
+                </button>
+
+                {isOpen && (
+                  <div className="px-4 pb-4 pt-3 border-t border-[#F2EBDC] bg-[#FAF9F5]/60 space-y-3">
+                    <AssessmentOptionCards
+                      compact
+                      scaleType={ind.scaleType}
+                      value={draftChoice}
+                      resetKey={`${selectedStudentId}:${ind.id}`}
+                      disabled={isSavingThis}
+                      onChange={setDraftChoice}
+                    />
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#ECE5D4]">
+                      <button
+                        type="button"
+                        disabled={isSavingThis || !currentValue}
+                        onClick={() => handleCellUpdate(ind.id, '')}
+                        className="text-xs font-medium text-[#6B766F] hover:text-[#DC2626] disabled:opacity-40 cursor-pointer"
+                      >
+                        Kosongkan Nilai
+                      </button>
+                      <div className="flex items-center gap-2">
+                        <Button
+                          variant="secondary"
+                          size="sm"
+                          onClick={() => setExpandedIndId(null)}
                         >
-                          <option value="">—</option>
-                          {options.map((opt) => (
-                            <option key={opt} value={opt}>
-                              {opt}
-                            </option>
-                          ))}
-                        </select>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
+                          Batal
+                        </Button>
+                        <Button
+                          size="sm"
+                          disabled={isSavingThis || !draftChoice}
+                          onClick={() => handleCellUpdate(ind.id, draftChoice)}
+                        >
+                          {isSavingThis ? 'Menyimpan...' : 'Simpan Nilai'}
+                        </Button>
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
+            );
+          })}
         </div>
       )}
 

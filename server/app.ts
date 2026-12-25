@@ -1568,6 +1568,7 @@ app.post(
         .select('*')
         .single();
       assertDbOk('students', ins);
+      invalidateBootstrapCache();
 
       const activeSem = db.semesters.find((s) => s.isActive) ?? db.semesters[0];
       if (activeSem) {
@@ -1738,6 +1739,7 @@ app.delete(
         entityId: studentId,
         summary: `Peserta didik dihapus permanen oleh Super Admin: ${result.studentName} (${result.deletedFiles} file Storage dibersihkan).`,
       });
+      invalidateBootstrapCache();
       res.json({ ok: true, ...result });
     } catch (err) {
       res.status(400).json({
@@ -1790,6 +1792,7 @@ app.put(
         .select('*')
         .maybeSingle();
       assertDbOk('indicators', upd);
+      invalidateBootstrapCache();
       if (!upd.data) {
         res.status(404).json({ error: 'Indikator tidak ditemukan.' });
         return;
@@ -1845,6 +1848,7 @@ app.post(
         .select('*')
         .single();
       assertDbOk('indicators', ins);
+      invalidateBootstrapCache();
       res.status(201).json(ins.data);
     } catch (err) {
       res.status(400).json({
@@ -2161,20 +2165,30 @@ app.post(
         .single();
       assertDbOk('observations', obsRes);
 
-      // Keep baseline assessment in sync
-      await admin.from('baseline_assessments').upsert(
-        {
-          id: makeId('base'),
-          student_id: parsed.data.studentId,
-          semester_id: parsed.data.semesterId,
-          indicator_id: indicator.id,
-          raw_value: scaleCheck.normalized,
-          normalized_value: scaleCheck.normalized,
-          scale_type: indicator.scaleType,
-          raw_btq_value: indicator.scaleType === 'BTQ' ? scaleCheck.normalized : null,
-        },
-        { onConflict: 'student_id,semester_id,indicator_id' }
+      // Only update baseline_assessments if no newer observation exists for this student/semester/indicator
+      const newerObs = db.observations.some(
+        (o) =>
+          o.studentId === parsed.data.studentId &&
+          o.semesterId === parsed.data.semesterId &&
+          o.indicatorId === indicator.id &&
+          o.observedAt.slice(0, 10) > parsed.data.observedAt.slice(0, 10)
       );
+      if (!newerObs) {
+        await admin.from('baseline_assessments').upsert(
+          {
+            id: makeId('base'),
+            student_id: parsed.data.studentId,
+            semester_id: parsed.data.semesterId,
+            indicator_id: indicator.id,
+            raw_value: scaleCheck.normalized,
+            normalized_value: scaleCheck.normalized,
+            scale_type: indicator.scaleType,
+            raw_btq_value: indicator.scaleType === 'BTQ' ? scaleCheck.normalized : null,
+            warning_flag: null,
+          },
+          { onConflict: 'student_id,semester_id,indicator_id' }
+        );
+      }
 
       res.status(201).json({
         id: obsId,
@@ -2198,6 +2212,69 @@ app.post(
     } catch (err) {
       res.status(400).json({
         error: err instanceof Error ? err.message : 'Gagal menyimpan observasi.',
+      });
+    }
+  }
+);
+
+app.delete(
+  '/api/observations/:id',
+  requireAuth,
+  requireRoles('SUPER_ADMIN', 'KEPALA_SEKOLAH', 'GURU_KELAS'),
+  async (req: AuthedRequest, res) => {
+    try {
+      const admin = requireSupabaseAdmin();
+      const { db } = await loadFullDatabase(admin);
+      const obsId = req.params.id;
+      const obs = db.observations.find((o) => o.id === obsId);
+      if (!obs) {
+        res.status(404).json({ error: 'Observasi tidak ditemukan.' });
+        return;
+      }
+      if (!canAccessStudent(db, req.auth!, obs.studentId)) {
+        res.status(403).json({ error: 'Anda tidak memiliki akses pada siswa ini.' });
+        return;
+      }
+
+      const del = await admin.from('observations').delete().eq('id', obsId);
+      assertDbOk('observations', del);
+
+      // Resync baseline_assessments to the latest remaining observation for this indicator, if any
+      const remaining = db.observations
+        .filter(
+          (o) =>
+            o.id !== obsId &&
+            o.studentId === obs.studentId &&
+            o.semesterId === obs.semesterId &&
+            o.indicatorId === obs.indicatorId
+        )
+        .sort((a, b) => {
+          const d = b.observedAt.localeCompare(a.observedAt);
+          return d !== 0 ? d : b.createdAt.localeCompare(a.createdAt);
+        });
+
+      if (remaining.length > 0) {
+        const latest = remaining[0];
+        await admin.from('baseline_assessments').upsert(
+          {
+            id: makeId('base'),
+            student_id: obs.studentId,
+            semester_id: obs.semesterId,
+            indicator_id: obs.indicatorId,
+            raw_value: latest.assessmentValue,
+            normalized_value: latest.assessmentValue,
+            scale_type: latest.scaleType,
+            raw_btq_value: latest.scaleType === 'BTQ' ? latest.assessmentValue : null,
+            warning_flag: null,
+          },
+          { onConflict: 'student_id,semester_id,indicator_id' }
+        );
+      }
+
+      res.json({ ok: true, id: obsId });
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Gagal menghapus observasi.',
       });
     }
   }

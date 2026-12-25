@@ -105,7 +105,7 @@ const DEFAULT_BOOT: BootstrapStatus = {
   principalName: DEFAULT_PRINCIPAL_NAME,
   logoUrl: '/images/logo-haisya-sm.webp',
   studentCount: 27,
-  indicatorCount: 92,
+  indicatorCount: 93,
 };
 
 function ViewFallback() {

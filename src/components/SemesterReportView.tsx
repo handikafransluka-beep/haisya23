@@ -109,7 +109,7 @@ function ReportFooter({
   schoolName,
   studentName,
   pageNo,
-  totalPages = 10,
+  totalPages = 11,
 }: {
   schoolName: string;
   studentName: string;
@@ -304,7 +304,7 @@ export function SemesterReportView({
       <div className="no-print space-y-5">
         <PageHeader
           title="Raport Semester Individual"
-          subtitle="Workflow pengesahan bertahap, generator narasi berbasis AI, dan layout cetak A4 portrait 10 halaman."
+          subtitle="Workflow pengesahan bertahap, generator narasi berbasis AI, dan layout cetak A4 portrait 11 halaman."
           actions={
             <>
               <Button
@@ -771,7 +771,7 @@ export function SemesterReportView({
           <ReportFooter schoolName={data.school.name} studentName={student.fullName} pageNo={4} />
         </section>
 
-        {/* HALAMAN 5: DOMAIN B & C */}
+        {/* HALAMAN 5: DOMAIN B */}
         <section className="report-page report-page-preview">
           <DomainTable
             domainCode="B"
@@ -781,6 +781,11 @@ export function SemesterReportView({
             getVal={getVal}
             domainNote={report?.domainNotes?.B}
           />
+          <ReportFooter schoolName={data.school.name} studentName={student.fullName} pageNo={5} />
+        </section>
+
+        {/* HALAMAN 6: DOMAIN C */}
+        <section className="report-page report-page-preview">
           <DomainTable
             domainCode="C"
             domainName="Fisik Motorik (Motorik Kasar & Halus)"
@@ -789,10 +794,10 @@ export function SemesterReportView({
             getVal={getVal}
             domainNote={report?.domainNotes?.C}
           />
-          <ReportFooter schoolName={data.school.name} studentName={student.fullName} pageNo={5} />
+          <ReportFooter schoolName={data.school.name} studentName={student.fullName} pageNo={6} />
         </section>
 
-        {/* HALAMAN 6: DOMAIN D & E */}
+        {/* HALAMAN 7: DOMAIN D & E */}
         <section className="report-page report-page-preview">
           <DomainTable
             domainCode="D"
@@ -810,10 +815,10 @@ export function SemesterReportView({
             getVal={getVal}
             domainNote={report?.domainNotes?.E}
           />
-          <ReportFooter schoolName={data.school.name} studentName={student.fullName} pageNo={6} />
+          <ReportFooter schoolName={data.school.name} studentName={student.fullName} pageNo={7} />
         </section>
 
-        {/* HALAMAN 7: DOMAIN G & H (BTQ) */}
+        {/* HALAMAN 8: DOMAIN G & H (BTQ) */}
         <section className="report-page report-page-preview">
           <DomainTable
             domainCode="G"
@@ -831,7 +836,7 @@ export function SemesterReportView({
             getVal={getVal}
             domainNote={report?.domainNotes?.H}
           />
-          <ReportFooter schoolName={data.school.name} studentName={student.fullName} pageNo={7} />
+          <ReportFooter schoolName={data.school.name} studentName={student.fullName} pageNo={8} />
         </section>
 
         {/* HALAMAN 8: PORTOFOLIO */}
@@ -867,7 +872,7 @@ export function SemesterReportView({
               ))}
             </div>
           )}
-          <ReportFooter schoolName={data.school.name} studentName={student.fullName} pageNo={8} />
+          <ReportFooter schoolName={data.school.name} studentName={student.fullName} pageNo={9} />
         </section>
 
         {/* HALAMAN 9: NARASI */}
@@ -883,7 +888,7 @@ export function SemesterReportView({
               <strong>Catatan Evaluasi Khusus:</strong> {student.specialNote}
             </div>
           )}
-          <ReportFooter schoolName={data.school.name} studentName={student.fullName} pageNo={9} />
+          <ReportFooter schoolName={data.school.name} studentName={student.fullName} pageNo={10} />
         </section>
 
         {/* HALAMAN 10: REKOMENDASI & PENGESAHAN */}
@@ -943,7 +948,7 @@ export function SemesterReportView({
             </div>
           </div>
 
-          <ReportFooter schoolName={data.school.name} studentName={student.fullName} pageNo={10} />
+          <ReportFooter schoolName={data.school.name} studentName={student.fullName} pageNo={11} />
         </section>
       </div>
 

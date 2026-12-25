@@ -183,7 +183,7 @@ export function AuthGate({
                 </div>
                 <div className="flex items-center gap-2.5">
                   <Award className="w-4 h-4 text-[#C5A568] shrink-0" />
-                  <span>Raport A4 10 halaman siap cetak</span>
+                  <span>Raport A4 11 halaman siap cetak</span>
                 </div>
               </div>
             </div>

@@ -239,7 +239,7 @@ const REPORT_JOURNEY_STEPS = [
     number: '04',
     title: 'Raport Semester Siap Cetak',
     description:
-      'Dokumen raport resmi 10 halaman dengan narasi personal guru dan pengesahan Kepala Sekolah yang dapat dibaca dan dicetak orang tua melalui Portal Internal.',
+      'Dokumen raport resmi 11 halaman dengan narasi personal guru dan pengesahan Kepala Sekolah yang dapat dibaca dan dicetak orang tua melalui Portal Internal.',
   },
 ];
 

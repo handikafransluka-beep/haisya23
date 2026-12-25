@@ -8,14 +8,13 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import { Plus, Upload, Printer } from 'lucide-react';
+import { Plus, Upload, Printer, Trash2, Check, X } from 'lucide-react';
 import { apiRequest, fileToBase64, type WorkspaceData } from '../lib/api';
 import {
-  BTQ_SCALE_ORDER,
   DEFAULT_PRINCIPAL_NAME,
-  GENERAL_SCALE_ORDER,
   formatDateId,
 } from '../lib/constants';
+import { AssessmentOptionCards } from './AssessmentOptionCards';
 import {
   Banner,
   Button,
@@ -70,10 +69,35 @@ export function DailyReportsView({ data, activeSemesterId, onRefresh }: ReportsP
 
   const [filterStudent, setFilterStudent] = useState('ALL');
   const [filterDate, setFilterDate] = useState('');
+  const [confirmDeleteObsId, setConfirmDeleteObsId] = useState<string | null>(null);
+  const [deletingObsId, setDeletingObsId] = useState<string | null>(null);
 
   const selectedInd = data.indicators.find((i) => i.id === obsForm.indicatorId);
-  const scaleOptions =
-    selectedInd?.scaleType === 'BTQ' ? BTQ_SCALE_ORDER : GENERAL_SCALE_ORDER;
+  const canDeleteObs =
+    data.activeRole === 'SUPER_ADMIN' ||
+    data.activeRole === 'KEPALA_SEKOLAH' ||
+    data.activeRole === 'GURU_KELAS';
+
+  const handleDeleteObservation = async (obsId: string) => {
+    setDeletingObsId(obsId);
+    setBanner(null);
+    try {
+      await apiRequest(`/api/observations/${obsId}`, { method: 'DELETE' });
+      setConfirmDeleteObsId(null);
+      setBanner({
+        type: 'success',
+        msg: 'Observasi dihapus dan nilai indikator telah disinkronkan ulang.',
+      });
+      await onRefresh();
+    } catch (err) {
+      setBanner({
+        type: 'error',
+        msg: err instanceof Error ? err.message : 'Gagal menghapus observasi.',
+      });
+    } finally {
+      setDeletingObsId(null);
+    }
+  };
 
   const handleSaveObservation = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -144,12 +168,14 @@ export function DailyReportsView({ data, activeSemesterId, onRefresh }: ReportsP
   };
 
   const filteredObs = data.observations.filter((o) => {
+    if (o.semesterId && o.semesterId !== activeSemesterId) return false;
     if (filterStudent !== 'ALL' && o.studentId !== filterStudent) return false;
     if (filterDate && !o.observedAt.startsWith(filterDate)) return false;
     return true;
   });
 
   const filteredDaily = data.dailyReports.filter((r) => {
+    if (r.semesterId && r.semesterId !== activeSemesterId) return false;
     if (filterStudent !== 'ALL' && r.studentId !== filterStudent) return false;
     if (filterDate && r.date !== filterDate) return false;
     return true;
@@ -170,7 +196,7 @@ export function DailyReportsView({ data, activeSemesterId, onRefresh }: ReportsP
         {[
           { id: 'observation', label: 'Observasi Indikator' },
           { id: 'daily', label: 'Catatan Harian' },
-          { id: 'history', label: `Riwayat (${data.observations.length + data.dailyReports.length})` },
+          { id: 'history', label: `Riwayat (${filteredObs.length + filteredDaily.length})` },
         ].map((t) => (
           <button
             key={t.id}
@@ -250,31 +276,28 @@ export function DailyReportsView({ data, activeSemesterId, onRefresh }: ReportsP
             </select>
           </Field>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <Field label="Aktivitas / Situasi Pembelajaran" required>
-              <input
-                required
-                className={inputCls}
-                placeholder="Contoh: Sentra bahan alam, meronce manik..."
-                value={obsForm.activity}
-                onChange={(e) => setObsForm({ ...obsForm, activity: e.target.value })}
-              />
-            </Field>
-            <Field label="Hasil Penilaian" required>
-              <select
-                required
-                className={selectCls}
-                value={obsForm.assessmentValue}
-                onChange={(e) => setObsForm({ ...obsForm, assessmentValue: e.target.value })}
-              >
-                {scaleOptions.map((opt) => (
-                  <option key={opt} value={opt}>
-                    {opt}
-                  </option>
-                ))}
-              </select>
-            </Field>
-          </div>
+          <Field label="Aktivitas / Situasi Pembelajaran" required>
+            <input
+              required
+              className={inputCls}
+              placeholder="Contoh: Sentra bahan alam, meronce manik..."
+              value={obsForm.activity}
+              onChange={(e) => setObsForm({ ...obsForm, activity: e.target.value })}
+            />
+          </Field>
+
+          <Field
+            label="Hasil Penilaian (Pilih Satu Kartu)"
+            required
+            hint="Pilih salah satu skala lalu klik 'Periksa Jawaban' untuk validasi cepat internal sebelum menyimpan."
+          >
+            <AssessmentOptionCards
+              scaleType={selectedInd?.scaleType === 'BTQ' ? 'BTQ' : 'UMUM'}
+              value={obsForm.assessmentValue}
+              resetKey={obsForm.indicatorId}
+              onChange={(val) => setObsForm({ ...obsForm, assessmentValue: val })}
+            />
+          </Field>
 
           <Field label="Perilaku Faktual yang Terlihat" required>
             <textarea
@@ -488,8 +511,42 @@ export function DailyReportsView({ data, activeSemesterId, onRefresh }: ReportsP
                         <p className="text-[11px] text-[#267451]">Tindak lanjut: {o.followUp}</p>
                       )}
                     </div>
-                    <div className="shrink-0">
+                    <div className="flex sm:flex-col items-center sm:items-end gap-2 shrink-0">
                       <ScaleValue value={o.assessmentValue} />
+                      {canDeleteObs && (
+                        confirmDeleteObsId === o.id ? (
+                          <div className="flex items-center gap-1 no-print">
+                            <button
+                              type="button"
+                              disabled={deletingObsId === o.id}
+                              onClick={() => handleDeleteObservation(o.id)}
+                              className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-[#DC2626] text-white text-[11px] font-medium hover:bg-[#B91C1C] cursor-pointer disabled:opacity-50"
+                              title="Konfirmasi hapus"
+                            >
+                              <Check className="w-3 h-3" />
+                              <span>Hapus</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteObsId(null)}
+                              className="p-1 rounded-md border border-[#D4CBB7] text-[#5B6860] hover:bg-[#F2EBDC] cursor-pointer"
+                              title="Batal"
+                            >
+                              <X className="w-3 h-3" />
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteObsId(o.id)}
+                            className="no-print p-1.5 rounded-md text-[#8E9A93] hover:text-[#DC2626] hover:bg-[#FEF2F2] transition-colors cursor-pointer"
+                            title="Hapus observasi"
+                            aria-label="Hapus observasi"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )
+                      )}
                     </div>
                   </div>
                 );
@@ -547,8 +604,24 @@ export function WeeklyReportsView({ data, activeSemesterId, onRefresh }: Reports
 
   const student = data.students.find((s) => s.id === studentId);
   const studentObs = useMemo(
-    () => data.observations.filter((o) => o.studentId === studentId),
-    [data.observations, studentId]
+    () =>
+      data.observations.filter((o) => {
+        if (o.studentId !== studentId) return false;
+        if (o.semesterId && o.semesterId !== activeSemesterId) return false;
+        const obsDate = o.observedAt.slice(0, 10);
+        if (weekStart && obsDate < weekStart) return false;
+        if (weekEnd && obsDate > weekEnd) return false;
+        return true;
+      }),
+    [data.observations, studentId, activeSemesterId, weekStart, weekEnd]
+  );
+
+  const savedWeeklyReports = useMemo(
+    () =>
+      data.weeklyReports
+        .filter((r) => r.studentId === studentId && r.semesterId === activeSemesterId)
+        .sort((a, b) => b.weekStart.localeCompare(a.weekStart)),
+    [data.weeklyReports, studentId, activeSemesterId]
   );
 
   const summary = useMemo(() => {
@@ -748,6 +821,41 @@ export function WeeklyReportsView({ data, activeSemesterId, onRefresh }: Reports
           <Button type="submit">Simpan Laporan Mingguan</Button>
         </div>
       </form>
+      {savedWeeklyReports.length > 0 && (
+        <div className="bg-white rounded-xl border border-[#DFD6C3] overflow-hidden">
+          <div className="px-5 py-3.5 border-b border-[#F2EBDC] bg-[#FAF9F5]">
+            <h3 className="text-sm font-semibold text-[#123D30]">
+              Riwayat Laporan Mingguan Tersimpan ({savedWeeklyReports.length})
+            </h3>
+          </div>
+          <div className="divide-y divide-[#F0ECE2]">
+            {savedWeeklyReports.map((rep) => (
+              <div key={rep.id} className="p-4 sm:p-5 space-y-1.5">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <strong className="text-[#123D30]">{rep.weekLabel}</strong>
+                  <span className="font-mono text-[#6B766F]">
+                    {formatDateId(rep.weekStart)} s/d {formatDateId(rep.weekEnd)}
+                  </span>
+                </div>
+                {rep.activitySummary && (
+                  <p className="text-xs text-[#3B4942] leading-relaxed">{rep.activitySummary}</p>
+                )}
+                {rep.positiveBehavior && (
+                  <p className="text-[11px] text-[#267451]">
+                    Positif: {rep.positiveBehavior}
+                  </p>
+                )}
+                {rep.nextWeekRecommendation && (
+                  <p className="text-[11px] text-[#5B6860]">
+                    Tindak lanjut: {rep.nextWeekRecommendation}
+                  </p>
+                )}
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
       <div className="hidden print:block pt-8 mt-6 border-t border-[#DFD6C3] text-right text-xs text-[#3B4942]">
         <div>Mengetahui, Kepala Sekolah {data.school.name}</div>
         <div className="h-14" />
@@ -795,6 +903,26 @@ export function MonthlyReportsView({ data, activeSemesterId, onRefresh }: Report
         };
       });
   }, [data, studentId, activeSemesterId]);
+
+  const btqDomainSummary = useMemo(() => {
+    const base = data.baselineAssessments.filter(
+      (b) => b.studentId === studentId && b.semesterId === activeSemesterId && b.scaleType === 'BTQ'
+    );
+    return [
+      { label: 'MUMTAZ', count: base.filter((r) => r.normalizedValue === 'MUMTAZ').length },
+      { label: 'J. JIDDAN', count: base.filter((r) => r.normalizedValue === 'J. JIDDAN').length },
+      { label: 'JAYYID', count: base.filter((r) => r.normalizedValue === 'JAYYID').length },
+      { label: 'MAQBUL', count: base.filter((r) => r.normalizedValue === 'MAQBUL').length },
+    ];
+  }, [data, studentId, activeSemesterId]);
+
+  const savedMonthlyReports = useMemo(
+    () =>
+      data.monthlyReports
+        .filter((r) => r.studentId === studentId && r.semesterId === activeSemesterId)
+        .sort((a, b) => (b.year * 100 + b.month) - (a.year * 100 + a.month)),
+    [data.monthlyReports, studentId, activeSemesterId]
+  );
 
   const unobservedCount = useMemo(() => {
     const base = data.baselineAssessments.filter(
@@ -859,23 +987,42 @@ export function MonthlyReportsView({ data, activeSemesterId, onRefresh }: Report
         </span>
       </div>
 
-      <div className="bg-white rounded-xl border border-[#DFD6C3] p-4 sm:p-5">
-        <h2 className="text-sm sm:text-base font-semibold text-[#123D30] mb-3">
-          Grafik Kategori Penilaian per Domain (Umum A–G)
-        </h2>
-        <div className="h-[230px] sm:h-[260px] w-full">
-          <ResponsiveContainer width="100%" height="100%">
-            <BarChart data={domainSummary}>
-              <CartesianGrid strokeDasharray="3 3" stroke="#F2EBDC" vertical={false} />
-              <XAxis dataKey="code" tick={{ fontSize: 12, fill: '#5B6860' }} />
-              <YAxis tick={{ fontSize: 11, fill: '#7A8780' }} />
-              <Tooltip />
-              <Bar dataKey="BSB" stackId="a" fill="#123D30" />
-              <Bar dataKey="BSH" stackId="a" fill="#267451" />
-              <Bar dataKey="MB" stackId="a" fill="#C5A568" />
-              <Bar dataKey="BB" stackId="a" fill="#A9684A" />
-            </BarChart>
-          </ResponsiveContainer>
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+        <div className="lg:col-span-8 bg-white rounded-xl border border-[#DFD6C3] p-4 sm:p-5">
+          <h2 className="text-sm sm:text-base font-semibold text-[#123D30] mb-3">
+            Grafik Kategori per Domain Umum (A–G)
+          </h2>
+          <div className="h-[230px] sm:h-[260px] w-full">
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart data={domainSummary}>
+                <CartesianGrid strokeDasharray="3 3" stroke="#F2EBDC" vertical={false} />
+                <XAxis dataKey="code" tick={{ fontSize: 12, fill: '#5B6860' }} />
+                <YAxis tick={{ fontSize: 11, fill: '#7A8780' }} />
+                <Tooltip />
+                <Bar dataKey="BSB" stackId="a" fill="#123D30" />
+                <Bar dataKey="BSH" stackId="a" fill="#267451" />
+                <Bar dataKey="MB" stackId="a" fill="#C5A568" />
+                <Bar dataKey="BB" stackId="a" fill="#A9684A" />
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+        </div>
+
+        <div className="lg:col-span-4 bg-white rounded-xl border border-[#DFD6C3] p-4 sm:p-5">
+          <h2 className="text-sm sm:text-base font-semibold text-[#A9684A] mb-3">
+            Muatan Lokal BTQ (Domain H)
+          </h2>
+          <div className="h-[230px] sm:h-[260px] w-full">
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart data={btqDomainSummary}>
+                <CartesianGrid strokeDasharray="3 3" stroke="#F2EBDC" vertical={false} />
+                <XAxis dataKey="label" tick={{ fontSize: 10, fill: '#5B6860' }} />
+                <YAxis allowDecimals={false} tick={{ fontSize: 11, fill: '#7A8780' }} />
+                <Tooltip />
+                <Bar dataKey="count" fill="#A9684A" radius={[4, 4, 0, 0]} />
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
         </div>
       </div>
 
@@ -927,6 +1074,39 @@ export function MonthlyReportsView({ data, activeSemesterId, onRefresh }: Report
           <Button type="submit">Simpan Evaluasi Bulanan</Button>
         </div>
       </form>
+      {savedMonthlyReports.length > 0 && (
+        <div className="bg-white rounded-xl border border-[#DFD6C3] overflow-hidden">
+          <div className="px-5 py-3.5 border-b border-[#F2EBDC] bg-[#FAF9F5]">
+            <h3 className="text-sm font-semibold text-[#123D30]">
+              Riwayat Evaluasi Bulanan Tersimpan ({savedMonthlyReports.length})
+            </h3>
+          </div>
+          <div className="divide-y divide-[#F0ECE2]">
+            {savedMonthlyReports.map((rep) => (
+              <div key={rep.id} className="p-4 sm:p-5 space-y-1.5">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <strong className="text-[#123D30]">{rep.periodLabel}</strong>
+                  <span className="font-mono text-[#6B766F]">
+                    {String(rep.month).padStart(2, '0')}/{rep.year}
+                  </span>
+                </div>
+                {rep.keyAchievements && (
+                  <p className="text-xs text-[#267451]">Capaian: {rep.keyAchievements}</p>
+                )}
+                {rep.teacherEvaluation && (
+                  <p className="text-xs text-[#3B4942] leading-relaxed">{rep.teacherEvaluation}</p>
+                )}
+                {rep.homeStimulationRecommendation && (
+                  <p className="text-[11px] text-[#5B6860]">
+                    Stimulasi rumah: {rep.homeStimulationRecommendation}
+                  </p>
+                )}
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
       <div className="hidden print:block pt-8 mt-6 border-t border-[#DFD6C3] text-right text-xs text-[#3B4942]">
         <div>Mengetahui, Kepala Sekolah {data.school.name}</div>
         <div className="h-14" />

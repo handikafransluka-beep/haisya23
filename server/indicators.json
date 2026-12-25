@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "note": "Definisi master 7 domain, 16 subdomain, 2 skala penilaian terpisah, dan 92 indikator asli (TANPA data pribadi peserta didik).",
+  "note": "Definisi master 7 domain, 16 subdomain, 2 skala penilaian terpisah, dan 93 indikator (termasuk B.15, TANPA data pribadi peserta didik).",
   "domains": [
     {
       "id": "dom-A",
@@ -1750,6 +1750,22 @@
       "scaleType": "BTQ",
       "sortOrder": 92,
       "isActive": true
+    },
+    {
+      "id": "ind-122",
+      "domainId": "dom-B",
+      "subdomainId": "sub-B2",
+      "code": "B.15",
+      "title": "Mencocokkan Huruf Hijaiyah",
+      "originalHeader": "MENCOCOKKAN HURUF HIJAIYAH",
+      "sourceColumnIndex": 30,
+      "scaleType": "UMUM",
+      "learningObjective": "Mencocokkan Huruf Hijaiyah",
+      "successCriteria": "Peserta didik mampu mencocokkan huruf hijaiyah dengan tepat.",
+      "summaryColumnHeader": null,
+      "sortOrder": 93,
+      "isActive": true,
+      "createdAt": "2026-12-25T12:09:51.028Z"
     }
   ]
 }

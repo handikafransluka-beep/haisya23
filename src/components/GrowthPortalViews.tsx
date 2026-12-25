@@ -286,7 +286,7 @@ export function PortfolioView({ data, activeSemesterId, onRefresh }: GrowthProps
 /* ========================================================================
    2. DEVELOPMENT TIMELINE
    ======================================================================== */
-export function TimelineView({ data }: GrowthProps) {
+export function TimelineView({ data, activeSemesterId }: GrowthProps) {
   const [studentId, setStudentId] = useState(data.students[0]?.id ?? '');
   const [domainFilter, setDomainFilter] = useState('ALL');
 
@@ -294,7 +294,11 @@ export function TimelineView({ data }: GrowthProps) {
     const list: { id: string; date: string; type: string; title: string; detail: string; badge?: string }[] = [];
 
     data.observations
-      .filter((o) => o.studentId === studentId)
+      .filter(
+        (o) =>
+          o.studentId === studentId &&
+          (!o.semesterId || o.semesterId === activeSemesterId)
+      )
       .forEach((o) => {
         const ind = data.indicators.find((i) => i.id === o.indicatorId);
         if (domainFilter !== 'ALL' && ind?.domainId !== domainFilter) return;
@@ -310,7 +314,11 @@ export function TimelineView({ data }: GrowthProps) {
 
     if (domainFilter === 'ALL') {
       data.portfolios
-        .filter((p) => p.studentId === studentId)
+        .filter(
+          (p) =>
+            p.studentId === studentId &&
+            (!p.semesterId || p.semesterId === activeSemesterId)
+        )
         .forEach((p) => {
           list.push({
             id: p.id,
@@ -321,7 +329,12 @@ export function TimelineView({ data }: GrowthProps) {
           });
         });
       data.semesterReports
-        .filter((r) => r.studentId === studentId && r.narrative)
+        .filter(
+          (r) =>
+            r.studentId === studentId &&
+            r.semesterId === activeSemesterId &&
+            r.narrative
+        )
         .forEach((r) => {
           list.push({
             id: r.id,
@@ -334,7 +347,7 @@ export function TimelineView({ data }: GrowthProps) {
     }
 
     return list.sort((a, b) => b.date.localeCompare(a.date));
-  }, [data, studentId, domainFilter]);
+  }, [data, studentId, domainFilter, activeSemesterId]);
 
   return (
     <div className="space-y-6 fade-in">
