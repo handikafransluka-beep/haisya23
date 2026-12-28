@@ -201,6 +201,8 @@ export const CORE_PROGRAMS = [
       'Pengenalan adab mendengar dan memuliakan Al-Qur’an',
     ],
     photoHint: 'Sudut halaqah Al-Qur’an & rehal kayu',
+    illustrationSrc: '/images/ilustrasi/quran.webp',
+    illustrationAlt: 'Ilustrasi anak prasekolah Islam tanpa wajah duduk membaca mushaf di meja kecil',
     tone: 'sun' as const,
   },
   {
@@ -215,6 +217,8 @@ export const CORE_PROGRAMS = [
       'Latihan kebersihan diri dan tanggung jawab sederhana (practical life)',
     ],
     photoHint: 'Rak sepatu & alat kemandirian anak',
+    illustrationSrc: '/images/ilustrasi/adab.webp',
+    illustrationAlt: 'Ilustrasi anak prasekolah Islam memberi salam kepada ustadzah berjilbab tanpa wajah',
     tone: 'leaf' as const,
   },
   {
@@ -229,6 +233,8 @@ export const CORE_PROGRAMS = [
       'Kematangan sosial-emosi dan mengikuti arahan sederhana tanpa tekanan',
     ],
     photoHint: 'Meja balok, buku cerita & alat sensori',
+    illustrationSrc: '/images/ilustrasi/mandiri.webp',
+    illustrationAlt: 'Ilustrasi anak prasekolah Islam tanpa wajah belajar memakai sepatu sendiri',
     tone: 'sky' as const,
   },
 ];
@@ -244,6 +250,8 @@ export interface DailyActivityRec {
   description: string;
   homeTip: string;
   photoHint: string;
+  illustrationSrc: string;
+  illustrationAlt: string;
   tone: 'sky' | 'sun' | 'leaf';
 }
 
@@ -258,6 +266,8 @@ export const DAILY_ACTIVITIES: DailyActivityRec[] = [
       'Anak mengucapkan salam kepada guru, meletakkan sepatu rapi di rak masing-masing, dan menyimpan tas secara mandiri sebelum duduk bersama.',
     homeTip: 'Biasakan salam, doa keluar rumah, dan menaruh sepatu sejajar di teras.',
     photoHint: 'Area rak sepatu & penyambutan pagi',
+    illustrationSrc: '/images/ilustrasi/adab.webp',
+    illustrationAlt: 'Ilustrasi anak prasekolah Islam memberi salam kepada ustadzah tanpa wajah',
     tone: 'sky',
   },
   {
@@ -270,6 +280,8 @@ export const DAILY_ACTIVITIES: DailyActivityRec[] = [
       'Halaqah kecil yang tenang dan menyenangkan untuk mengenal huruf hijaiyah, makhraj dasar, surat pendek, dan zikir pagi melalui keteladanan.',
     homeTip: 'Luangkan 10 menit mengulang satu surat pendek atau Iqra setiap sore/malam.',
     photoHint: 'Sudut baca Iqra & rehal kayu',
+    illustrationSrc: '/images/ilustrasi/quran.webp',
+    illustrationAlt: 'Ilustrasi anak prasekolah Islam tanpa wajah membaca mushaf di meja kecil',
     tone: 'sun',
   },
   {
@@ -282,6 +294,8 @@ export const DAILY_ACTIVITIES: DailyActivityRec[] = [
       'Belajar konkret menggunakan balok kayu, manik hitung, benda sekitar, dan cerita bergambar untuk melatih fokus, logika, dan kosakata.',
     homeTip: 'Ajak anak mengelompokkan benda di rumah berdasarkan warna, bentuk, atau ukuran.',
     photoHint: 'Meja balok & alat belajar sensori',
+    illustrationSrc: '/images/ilustrasi/hero.webp',
+    illustrationAlt: 'Ilustrasi anak-anak prasekolah Islam tanpa wajah menuju sekolah membawa tas',
     tone: 'leaf',
   },
   {
@@ -294,6 +308,8 @@ export const DAILY_ACTIVITIES: DailyActivityRec[] = [
       'Latihan mencuci tangan, membaca doa sebelum dan sesudah makan, makan duduk rapi, serta membersihkan meja sendiri.',
     homeTip: 'Libatkan anak mengambil gelas dan mengelap tumpahan air dengan tenang.',
     photoHint: 'Perlengkapan makan & area cuci tangan',
+    illustrationSrc: '/images/ilustrasi/mandiri.webp',
+    illustrationAlt: 'Ilustrasi anak prasekolah Islam tanpa wajah melatih kemandirian memakai sepatu',
     tone: 'sky',
   },
   {
@@ -306,6 +322,8 @@ export const DAILY_ACTIVITIES: DailyActivityRec[] = [
       'Permainan keseimbangan, menyiram tanaman, dan aktivitas bersama teman untuk melatih koordinasi tubuh, antre, dan empati.',
     homeTip: 'Berikan waktu 20 menit bergerak di luar ruangan setiap hari.',
     photoHint: 'Taman bermain & jalur keseimbangan',
+    illustrationSrc: '/images/ilustrasi/outdoor.webp',
+    illustrationAlt: 'Ilustrasi anak-anak prasekolah Islam tanpa wajah menanam dan menyiram di kebun',
     tone: 'leaf',
   },
   {
@@ -318,6 +336,8 @@ export const DAILY_ACTIVITIES: DailyActivityRec[] = [
       'Berkarya sederhana dengan kertas dan bahan alam, ditutup dengan cerita akhlak singkat, refleksi hari ini, dan doa pulang.',
     homeTip: 'Tanyakan satu kebaikan yang ananda lakukan hari ini sebelum tidur.',
     photoHint: 'Meja seni & hasil kriya anak',
+    illustrationSrc: '/images/ilustrasi/quran.webp',
+    illustrationAlt: 'Ilustrasi anak prasekolah Islam tanpa wajah membaca bersama di meja kecil',
     tone: 'sun',
   },
 ];

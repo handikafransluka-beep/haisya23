@@ -66,12 +66,39 @@ function RealPhotoBox({
   hint,
   className = '',
   tone = 'sky',
+  illustrationSrc,
+  illustrationAlt,
 }: {
   hint?: string;
   className?: string;
   tone?: 'sky' | 'sun' | 'leaf';
+  illustrationSrc?: string;
+  illustrationAlt?: string;
 }) {
+  const [imgFailed, setImgFailed] = useState(false);
   const palette = TONE_STYLES[tone];
+
+  if (illustrationSrc && !imgFailed) {
+    return (
+      <div
+        className={`overflow-hidden border-2 ${className}`}
+        style={{
+          backgroundColor: palette.bg,
+          borderColor: palette.border,
+        }}
+      >
+        <img
+          src={illustrationSrc}
+          alt={illustrationAlt ?? hint ?? 'Ilustrasi kegiatan prasekolah Islam tanpa wajah'}
+          referrerPolicy="no-referrer"
+          loading="lazy"
+          onError={() => setImgFailed(true)}
+          className="w-full h-full object-cover"
+        />
+      </div>
+    );
+  }
+
   return (
     <div
       className={`flex flex-col items-center justify-center text-center p-5 border-2 border-dashed ${className}`}
@@ -217,7 +244,15 @@ export function PublicPortal({
           <RealPhotoBox
             tone={idx === 0 ? 'sky' : 'sun'}
             hint={campus.photoHint}
-            className="rounded-2xl min-h-[190px] w-full"
+            illustrationSrc={
+              idx === 0 ? '/images/ilustrasi/hero.webp' : '/images/ilustrasi/outdoor.webp'
+            }
+            illustrationAlt={
+              idx === 0
+                ? 'Ilustrasi anak prasekolah Islam tanpa wajah berjalan menuju gedung sekolah'
+                : 'Ilustrasi anak prasekolah Islam tanpa wajah berkebun di area luar ruang'
+            }
+            className="rounded-2xl aspect-[16/9] w-full"
           />
 
           <div className="px-1 flex-1 flex flex-col justify-between gap-5">
@@ -438,7 +473,9 @@ export function PublicPortal({
                       <RealPhotoBox
                         tone="sky"
                         hint="Suasana ruang kelas & area bermain Haisya Pre School"
-                        className="rounded-[24px] aspect-[4/3] w-full"
+                        illustrationSrc="/images/ilustrasi/hero.webp"
+                        illustrationAlt="Ilustrasi dua anak prasekolah Islam tanpa wajah berjalan ke sekolah membawa tas"
+                        className="rounded-[24px] aspect-[16/9] w-full"
                       />
                     </div>
                   </div>
@@ -550,6 +587,8 @@ export function PublicPortal({
                         <RealPhotoBox
                           tone={prog.tone}
                           hint={prog.photoHint}
+                          illustrationSrc={prog.illustrationSrc}
+                          illustrationAlt={prog.illustrationAlt}
                           className="rounded-2xl aspect-[4/3] w-full"
                         />
                         <div className="px-1 pb-1">
@@ -719,7 +758,9 @@ export function PublicPortal({
                     <RealPhotoBox
                       tone="leaf"
                       hint="Lingkungan kelas & sudut belajar (tanpa wajah anak)"
-                      className="rounded-[28px] min-h-[260px] sm:min-h-[320px] w-full"
+                      illustrationSrc="/images/ilustrasi/adab.webp"
+                      illustrationAlt="Ilustrasi anak prasekolah Islam memberi salam kepada ustadzah berjilbab tanpa wajah"
+                      className="rounded-[28px] aspect-[4/3] w-full"
                     />
                   </div>
                   <div className="lg:col-span-7 space-y-5">
@@ -815,6 +856,8 @@ export function PublicPortal({
                           <RealPhotoBox
                             tone={prog.tone}
                             hint={prog.photoHint}
+                            illustrationSrc={prog.illustrationSrc}
+                            illustrationAlt={prog.illustrationAlt}
                             className="rounded-2xl aspect-[4/3] w-full"
                           />
                         </div>
@@ -922,6 +965,8 @@ export function PublicPortal({
                         <RealPhotoBox
                           tone={act.tone}
                           hint={act.photoHint}
+                          illustrationSrc={act.illustrationSrc}
+                          illustrationAlt={act.illustrationAlt}
                           className="rounded-2xl aspect-[4/3] w-full"
                         />
                         <div className="px-1 flex-1 flex flex-col justify-between gap-4">

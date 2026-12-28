@@ -286,3 +286,66 @@ export function SafeLogo({
     />
   );
 }
+
+/**
+ * Avatar murid tanpa foto asli anak:
+ * - gender 'L' -> /images/ilustrasi/avatar-ikhwan.webp
+ * - gender 'P' -> /images/ilustrasi/avatar-akhwat.webp
+ * - kosong     -> inisial nama dalam lingkaran lembut
+ * Alt text sengaja tanpa nama anak demi privasi.
+ */
+export function StudentAvatar({
+  gender,
+  name,
+  size = 'sm',
+  className = '',
+}: {
+  gender?: 'L' | 'P' | '' | null;
+  name?: string | null;
+  size?: 'sm' | 'md' | 'lg';
+  className?: string;
+}) {
+  const [failed, setFailed] = React.useState(false);
+  const sizeCls =
+    size === 'lg'
+      ? 'w-14 h-14 text-base'
+      : size === 'md'
+        ? 'w-10 h-10 text-sm'
+        : 'w-8 h-8 text-xs';
+
+  const normalized = String(gender ?? '').trim().toUpperCase();
+  const src =
+    normalized === 'L'
+      ? '/images/ilustrasi/avatar-ikhwan.webp'
+      : normalized === 'P'
+        ? '/images/ilustrasi/avatar-akhwat.webp'
+        : null;
+  const altText =
+    normalized === 'L'
+      ? 'Ilustrasi avatar murid laki-laki tanpa wajah'
+      : 'Ilustrasi avatar murid perempuan tanpa wajah';
+
+  const initial = (name ?? '').trim().charAt(0).toUpperCase() || '?';
+
+  if (src && !failed) {
+    return (
+      <img
+        src={src}
+        alt={altText}
+        referrerPolicy="no-referrer"
+        onError={() => setFailed(true)}
+        className={`${sizeCls} rounded-full object-cover border border-[#CBECF4] bg-[#E7F8FC] shrink-0 ${className}`}
+      />
+    );
+  }
+
+  return (
+    <div
+      className={`${sizeCls} rounded-full bg-[#E7F8FC] text-[#0F2A33] border border-[#CBECF4] font-semibold flex items-center justify-center shrink-0 ${className}`}
+      aria-label="Inisial murid"
+    >
+      {initial}
+    </div>
+  );
+}
+

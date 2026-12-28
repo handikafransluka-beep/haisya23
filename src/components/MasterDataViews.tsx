@@ -21,6 +21,7 @@ import {
   Modal,
   PageHeader,
   ScaleValue,
+  StudentAvatar,
   inputCls,
   selectCls,
 } from './ui';
@@ -366,18 +367,7 @@ export function StudentsView({
               >
                 <div className="flex items-start justify-between gap-3">
                   <div className="flex items-center gap-3 min-w-0">
-                    {stu.photoUrl ? (
-                      <img
-                        src={stu.photoUrl}
-                        alt={stu.fullName}
-                        referrerPolicy="no-referrer"
-                        className="w-10 h-10 rounded-full object-cover border border-[#DFD6C3] shrink-0"
-                      />
-                    ) : (
-                      <div className="w-10 h-10 rounded-full bg-[#F2EBDC] text-[#123D30] font-semibold text-sm flex items-center justify-center shrink-0">
-                        {stu.fullName.charAt(0) || '?'}
-                      </div>
-                    )}
+                    <StudentAvatar gender={stu.gender} name={stu.fullName} size="md" />
                     <div className="min-w-0">
                       <div className="font-semibold text-sm text-[#1E2B25] truncate">
                         {stu.fullName}
@@ -510,18 +500,7 @@ export function StudentsView({
                       </td>
                       <td className="px-4 py-3">
                         <div className="flex items-center gap-3">
-                          {stu.photoUrl ? (
-                            <img
-                              src={stu.photoUrl}
-                              alt={stu.fullName}
-                              referrerPolicy="no-referrer"
-                              className="w-8 h-8 rounded-full object-cover border border-[#DFD6C3] shrink-0"
-                            />
-                          ) : (
-                            <div className="w-8 h-8 rounded-full bg-[#F2EBDC] text-[#123D30] font-semibold text-xs flex items-center justify-center shrink-0">
-                              {stu.fullName.charAt(0) || '?'}
-                            </div>
-                          )}
+                          <StudentAvatar gender={stu.gender} name={stu.fullName} size="sm" />
                           <div className="min-w-0">
                             <div className="font-medium text-[#1E2B25] truncate">
                               {stu.fullName}
