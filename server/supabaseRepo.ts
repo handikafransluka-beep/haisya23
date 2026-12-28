@@ -9,15 +9,28 @@ import type {
   AttendanceStatus,
   AuditLog,
   BaselineAssessment,
+  CampusCode,
   ClassRoom,
   DailyReport,
   DatabasePayload,
   Domain,
+  HafalanCategory,
+  HafalanRecord,
+  HafalanStatus,
   Indicator,
   IndividualDevelopmentPlan,
+  LeaveRequest,
+  LeaveRequestStatus,
+  LeaveRequestType,
+  LessonPlan,
+  LessonPlanCampus,
+  LessonPlanStatus,
+  LessonPlanType,
   MonthlyReport,
+  MutabaahLog,
   Observation,
   ParentFeedback,
+  ParentMessage,
   ParentProfile,
   PortfolioItem,
   School,
@@ -112,6 +125,153 @@ export function mapAttendanceRecord(r: Record<string, unknown>): AttendanceRecor
   };
 }
 
+export function mapHafalanRecord(r: Record<string, unknown>): HafalanRecord {
+  const cat = String(r.category ?? 'SURAH');
+  const category: HafalanCategory =
+    cat === 'DOA' || cat === 'HADITS' || cat === 'IQRA' ? cat : 'SURAH';
+  const st = String(r.status ?? 'PROSES');
+  const status: HafalanStatus =
+    st === 'MULAI' || st === 'LANCAR' || st === 'MURAJAAH' ? st : 'PROSES';
+  return {
+    id: String(r.id),
+    studentId: String(r.student_id ?? ''),
+    classId: String(r.class_id ?? ''),
+    semesterId: r.semester_id ? String(r.semester_id) : null,
+    category,
+    title: String(r.title ?? ''),
+    targetRange: String(r.target_range ?? ''),
+    status,
+    recordedDate: String(r.recorded_date ?? ''),
+    teacherNote: String(r.teacher_note ?? ''),
+    recordedBy: r.recorded_by ? String(r.recorded_by) : null,
+    recordedByName: String(r.recorded_by_name ?? ''),
+    createdAt: String(r.created_at ?? ''),
+    updatedAt: String(r.updated_at ?? ''),
+  };
+}
+
+export function mapMutabaahLog(r: Record<string, unknown>): MutabaahLog {
+  return {
+    id: String(r.id),
+    studentId: String(r.student_id ?? ''),
+    classId: String(r.class_id ?? ''),
+    semesterId: r.semester_id ? String(r.semester_id) : null,
+    logDate: String(r.log_date ?? ''),
+    prayerDone: Boolean(r.prayer_done),
+    murajaahDone: Boolean(r.murajaah_done),
+    adabDone: Boolean(r.adab_done),
+    independenceDone: Boolean(r.independence_done),
+    sleepOnTime: Boolean(r.sleep_on_time),
+    note: String(r.note ?? ''),
+    parentUserId: r.parent_user_id ? String(r.parent_user_id) : null,
+    parentName: String(r.parent_name ?? ''),
+    teacherSeenBy: r.teacher_seen_by ? String(r.teacher_seen_by) : null,
+    teacherSeenAt: r.teacher_seen_at ? String(r.teacher_seen_at) : null,
+    teacherComment: String(r.teacher_comment ?? ''),
+    createdAt: String(r.created_at ?? ''),
+    updatedAt: String(r.updated_at ?? ''),
+  };
+}
+
+export function mapLeaveRequest(r: Record<string, unknown>): LeaveRequest {
+  const lt = String(r.leave_type ?? 'IZIN');
+  const leaveType: LeaveRequestType = lt === 'SAKIT' ? 'SAKIT' : 'IZIN';
+  const st = String(r.status ?? 'MENUNGGU');
+  const status: LeaveRequestStatus =
+    st === 'DITERIMA' || st === 'DITOLAK' ? st : 'MENUNGGU';
+  return {
+    id: String(r.id),
+    studentId: String(r.student_id ?? ''),
+    classId: String(r.class_id ?? ''),
+    semesterId: r.semester_id ? String(r.semester_id) : null,
+    leaveType,
+    startDate: String(r.start_date ?? ''),
+    endDate: String(r.end_date ?? ''),
+    reason: String(r.reason ?? ''),
+    status,
+    submittedBy: r.submitted_by ? String(r.submitted_by) : null,
+    submittedByName: String(r.submitted_by_name ?? ''),
+    reviewedBy: r.reviewed_by ? String(r.reviewed_by) : null,
+    reviewedByName: String(r.reviewed_by_name ?? ''),
+    reviewedAt: r.reviewed_at ? String(r.reviewed_at) : null,
+    reviewNote: String(r.review_note ?? ''),
+    createdAt: String(r.created_at ?? ''),
+    updatedAt: String(r.updated_at ?? ''),
+  };
+}
+
+export function mapParentMessage(r: Record<string, unknown>): ParentMessage {
+  const rawRole = String(r.sender_role ?? 'ORANG_TUA');
+  const validRoles: UserRole[] = [
+    'SUPER_ADMIN',
+    'KEPALA_SEKOLAH',
+    'ADMIN_SPMB',
+    'BENDAHARA',
+    'GURU_KELAS',
+    'GURU_PENDAMPING',
+    'ORANG_TUA',
+  ];
+  const senderRole: UserRole = validRoles.includes(rawRole as UserRole)
+    ? (rawRole as UserRole)
+    : 'ORANG_TUA';
+  return {
+    id: String(r.id),
+    studentId: String(r.student_id ?? ''),
+    classId: String(r.class_id ?? ''),
+    senderUserId: r.sender_user_id ? String(r.sender_user_id) : null,
+    senderName: String(r.sender_name ?? ''),
+    senderRole,
+    body: String(r.body ?? ''),
+    isReadByTeacher: Boolean(r.is_read_by_teacher),
+    isReadByParent: Boolean(r.is_read_by_parent),
+    createdAt: String(r.created_at ?? ''),
+    updatedAt: String(r.updated_at ?? ''),
+  };
+}
+
+export function normalizeCampus(val: unknown): CampusCode {
+  return String(val ?? '').toUpperCase() === 'CABANG_DUTA_BINTARO'
+    ? 'CABANG_DUTA_BINTARO'
+    : 'PUSAT';
+}
+
+export function mapLessonPlan(r: Record<string, unknown>): LessonPlan {
+  const rawType = String(r.plan_type ?? 'TEMA').toUpperCase();
+  const planType: LessonPlanType = rawType === 'RPPH' ? 'RPPH' : 'TEMA';
+  const rawStatus = String(r.status ?? 'DRAFT').toUpperCase();
+  const status: LessonPlanStatus =
+    rawStatus === 'SIAP' || rawStatus === 'SELESAI' ? rawStatus : 'DRAFT';
+  const rawCampus = String(r.campus ?? 'SEMUA').toUpperCase();
+  const campus: LessonPlanCampus =
+    rawCampus === 'PUSAT' || rawCampus === 'CABANG_DUTA_BINTARO' ? rawCampus : 'SEMUA';
+  return {
+    id: String(r.id),
+    semesterId: String(r.semester_id ?? ''),
+    classId: r.class_id ? String(r.class_id) : null,
+    campus,
+    planType,
+    title: String(r.title ?? ''),
+    theme: String(r.theme ?? ''),
+    subTheme: String(r.sub_theme ?? ''),
+    weekNumber: typeof r.week_number === 'number' ? r.week_number : null,
+    planDate: r.plan_date ? String(r.plan_date) : null,
+    ageGroup: String(r.age_group ?? ''),
+    adabFocus: String(r.adab_focus ?? ''),
+    hafalanFocus: String(r.hafalan_focus ?? ''),
+    objectives: String(r.objectives ?? ''),
+    materials: String(r.materials ?? ''),
+    openingActivity: String(r.opening_activity ?? ''),
+    coreActivity: String(r.core_activity ?? ''),
+    closingActivity: String(r.closing_activity ?? ''),
+    assessmentPlan: String(r.assessment_plan ?? ''),
+    status,
+    createdBy: r.created_by ? String(r.created_by) : null,
+    createdByName: String(r.created_by_name ?? ''),
+    createdAt: String(r.created_at ?? ''),
+    updatedAt: String(r.updated_at ?? ''),
+  };
+}
+
 // Row mappers (snake_case -> camelCase)
 export function mapSchool(r: Record<string, unknown>): School {
   return {
@@ -171,6 +331,7 @@ export function mapStudent(r: Record<string, unknown>): Student {
     parentId: r.parent_id ? String(r.parent_id) : null,
     address: String(r.address ?? ''),
     classId: String(r.class_id ?? ''),
+    campus: normalizeCampus(r.campus),
     status: (['AKTIF', 'LULUS', 'PINDAH', 'CUTI'].includes(rawStatus)
       ? (rawStatus as Student['status'])
       : 'AKTIF'),
@@ -711,6 +872,11 @@ export async function loadFullDatabase(
     portfolioRows,
     idpRows,
     feedbackRows,
+    hafalanRes,
+    mutabaahRes,
+    leaveRes,
+    parentMsgRes,
+    lessonPlansRes,
     notifRows,
     auditRows,
     profileRows,
@@ -739,6 +905,11 @@ export async function loadFullDatabase(
     fetchAllRows(admin, 'portfolios', { col: 'activity_date', ascending: false }),
     fetchAllRows(admin, 'individual_development_plans', { col: 'created_at', ascending: false }),
     fetchAllRows(admin, 'parent_feedback', { col: 'created_at', ascending: false }),
+    fetchOptionalRows(admin, 'student_hafalan', { col: 'recorded_date', ascending: false }),
+    fetchOptionalRows(admin, 'student_mutabaah', { col: 'log_date', ascending: false }),
+    fetchOptionalRows(admin, 'student_leave_requests', { col: 'created_at', ascending: false }),
+    fetchOptionalRows(admin, 'parent_messages', { col: 'created_at', ascending: true }),
+    fetchOptionalRows(admin, 'lesson_plans', { col: 'created_at', ascending: false }),
     fetchAllRows(admin, 'notifications', { col: 'created_at', ascending: false }),
     fetchAllRows(admin, 'audit_logs', { col: 'created_at', ascending: false }),
     fetchAllRows(admin, 'profiles', { col: 'created_at', ascending: true }),
@@ -774,6 +945,7 @@ export async function loadFullDatabase(
       id,
       name: String(r.name),
       phase: String(r.phase ?? 'Fondasi'),
+      campus: normalizeCampus(r.campus),
       academicYearId: String(r.academic_year_id),
       homeroomTeacherId: r.homeroom_teacher_id ? String(r.homeroom_teacher_id) : null,
       assistantTeacherIds: Array.from(classAssistants.get(id) ?? []),
@@ -874,6 +1046,14 @@ export async function loadFullDatabase(
     portfolios: portfolioRows.map(mapPortfolio),
     developmentPlans: idpRows.map(mapIdp),
     parentFeedback: feedbackRows.map(mapParentFeedback),
+    hafalanRecords: hafalanRes.rows.map(mapHafalanRecord),
+    mutabaahLogs: mutabaahRes.rows.map(mapMutabaahLog),
+    leaveRequests: leaveRes.rows.map(mapLeaveRequest),
+    parentMessages: parentMsgRes.rows.map(mapParentMessage),
+    parentHubTablesReady:
+      hafalanRes.ready && mutabaahRes.ready && leaveRes.ready && parentMsgRes.ready,
+    lessonPlans: lessonPlansRes.rows.map(mapLessonPlan),
+    lessonPlansReady: lessonPlansRes.ready,
     notifications: notifRows.map(mapNotification),
     auditLogs: auditRows.slice(0, 120).map(mapAuditLog),
   };

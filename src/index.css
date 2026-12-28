@@ -115,6 +115,53 @@
   display: none;
 }
 
+/* Scoped Public Portal theme — keeps internal portal styling untouched */
+.public-portal {
+  --pub-sky: #12C4E0;
+  --pub-sky-soft: #E7F8FC;
+  --pub-sun: #FFC915;
+  --pub-leaf: #55B82E;
+  --pub-ink: #0F2A33;
+  --pub-link: #0A6275;
+  background-color: #FFFFFF;
+  color: #0F2A33;
+  font-family: "Nunito Sans", ui-sans-serif, system-ui, sans-serif;
+}
+
+.public-portal h1,
+.public-portal h2,
+.public-portal h3,
+.public-portal h4,
+.public-portal .font-public-display {
+  font-family: "Baloo 2", ui-rounded, system-ui, sans-serif;
+}
+
+.public-portal .public-card {
+  background-color: #FFFFFF;
+  border: 2px solid #CBECF4;
+  border-radius: 24px;
+  transition: transform 180ms ease, border-color 180ms ease, box-shadow 180ms ease;
+}
+
+.public-portal .public-card:hover {
+  transform: translateY(-2px);
+  border-color: #12C4E0;
+  box-shadow: 0 12px 28px -16px rgba(15, 42, 51, 0.2);
+}
+
+.public-portal .public-link {
+  color: #0A6275;
+}
+
+.public-portal .public-link:hover {
+  color: #0F2A33;
+}
+
+.public-portal .public-dots-bg {
+  background-image: radial-gradient(rgba(18, 196, 224, 0.16) 1.5px, transparent 1.5px);
+  background-size: 24px 24px;
+}
+
 @media (prefers-reduced-motion: no-preference) {
   .fade-in {
     animation: fadeIn 200ms cubic-bezier(0.16, 1, 0.3, 1);

@@ -511,6 +511,8 @@ export function UsersView({ data, onRefresh }: SystemProps) {
               onChange={(e) => setForm({ ...form, role: e.target.value as UserRole })}
             >
               <option value="KEPALA_SEKOLAH">Kepala Sekolah</option>
+              <option value="ADMIN_SPMB">Admin SPMB (Khusus Pendaftaran)</option>
+              <option value="BENDAHARA">Bendahara (Khusus Keuangan &amp; SPP)</option>
               <option value="GURU_KELAS">Guru Kelas</option>
               <option value="GURU_PENDAMPING">Guru Pendamping</option>
               <option value="ORANG_TUA">Orang Tua (Akses Anak Sendiri)</option>
@@ -654,18 +656,6 @@ export function SettingsView({ data, onRefresh }: SystemProps) {
               >
                 <Database className="w-4 h-4" />
                 <span>Unduh SQL (001)</span>
-              </Button>
-              <Button
-                variant="secondary"
-                onClick={() =>
-                  downloadAuthenticatedFile(
-                    '/api/export/seed-dataset-sql',
-                    '002_seed_dataset_raport.sql'
-                  )
-                }
-              >
-                <FileDown className="w-4 h-4" />
-                <span>Unduh Seed Dataset (002)</span>
               </Button>
             </div>
           )

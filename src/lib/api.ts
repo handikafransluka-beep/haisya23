@@ -10,16 +10,26 @@ import type {
   ClassRoom,
   Domain,
   DailyReport,
+  HafalanRecord,
   Indicator,
   IndividualDevelopmentPlan,
+  LeaveRequest,
+  LessonPlan,
   MonthlyReport,
+  MutabaahLog,
   Observation,
   ParentFeedback,
+  ParentMessage,
   ParentProfile,
   PortfolioItem,
   School,
   Semester,
   SemesterReport,
+  SpmbSummaryStats,
+  SppFeeType,
+  SppInvoice,
+  SppStatusLog,
+  SppSummaryStats,
   Student,
   Subdomain,
   SummaryColumnSnapshot,
@@ -60,6 +70,19 @@ export interface WorkspaceData {
   portfolios: PortfolioItem[];
   developmentPlans: IndividualDevelopmentPlan[];
   parentFeedback: ParentFeedback[];
+  hafalanRecords: HafalanRecord[];
+  mutabaahLogs: MutabaahLog[];
+  leaveRequests: LeaveRequest[];
+  parentMessages: ParentMessage[];
+  parentHubTablesReady?: boolean;
+  lessonPlans: LessonPlan[];
+  lessonPlansReady?: boolean;
+  spmbSummary?: SpmbSummaryStats | null;
+  sppTablesReady?: boolean;
+  sppFeeTypes?: SppFeeType[];
+  sppInvoices?: SppInvoice[];
+  sppStatusLogs?: SppStatusLog[];
+  sppSummary?: SppSummaryStats | null;
   notifications: AppNotification[];
   auditLogs: AuditLog[];
   users: AppUser[];

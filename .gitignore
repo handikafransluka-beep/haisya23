@@ -7,4 +7,6 @@ coverage/
 .env*
 !.env.example
 data/
-
+public/assets/aistudio/*.txt
+public/assets/aistudio/*.csv
+supabase/migrations/002_seed_dataset_raport.sql

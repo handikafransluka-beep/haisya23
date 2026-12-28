@@ -2,27 +2,18 @@ import React, { Suspense, lazy, useCallback, useEffect, useMemo, useState } from
 import {
   LayoutDashboard,
   Users,
-  Layers,
-  GraduationCap,
-  BookOpen,
-  ListChecks,
   CalendarCheck2,
-  ClipboardCheck,
-  CalendarRange,
-  BarChart3,
+  BookOpen,
+  BookHeart,
   FileText,
-  Images,
-  History,
-  Target,
   MessageSquareHeart,
-  PieChart,
-  FileSpreadsheet,
-  Shield,
   Settings,
   Menu,
   X,
   LogOut,
   KeyRound,
+  UserPlus,
+  Wallet,
 } from 'lucide-react';
 import {
   apiRequest,
@@ -43,6 +34,9 @@ const AuthGate = lazy(() =>
 );
 const DashboardView = lazy(() =>
   import('./components/DashboardView').then((m) => ({ default: m.DashboardView }))
+);
+const SpmbAdminView = lazy(() =>
+  import('./components/SpmbAdminView').then((m) => ({ default: m.SpmbAdminView }))
 );
 const StudentsView = lazy(() =>
   import('./components/MasterDataViews').then((m) => ({ default: m.StudentsView }))
@@ -83,8 +77,14 @@ const TimelineView = lazy(() =>
 const IdpView = lazy(() =>
   import('./components/GrowthPortalViews').then((m) => ({ default: m.IdpView }))
 );
-const ParentPortalView = lazy(() =>
-  import('./components/GrowthPortalViews').then((m) => ({ default: m.ParentPortalView }))
+const LessonPlansView = lazy(() =>
+  import('./components/LessonPlansView').then((m) => ({ default: m.LessonPlansView }))
+);
+const TeacherParentHubView = lazy(() =>
+  import('./components/TeacherParentHubView').then((m) => ({ default: m.TeacherParentHubView }))
+);
+const ParentHomeView = lazy(() =>
+  import('./components/ParentHomeView').then((m) => ({ default: m.ParentHomeView }))
 );
 const AnalyticsView = lazy(() =>
   import('./components/SystemViews').then((m) => ({ default: m.AnalyticsView }))
@@ -98,8 +98,10 @@ const UsersView = lazy(() =>
 const SettingsView = lazy(() =>
   import('./components/SystemViews').then((m) => ({ default: m.SettingsView }))
 );
+const SppView = lazy(() =>
+  import('./components/SppView').then((m) => ({ default: m.SppView }))
+);
 
-const PUBLIC_TITLE = 'Haisya Pre School Tangerang — PAUD Islam Modern Nusantara';
 const INTERNAL_TITLE = 'Portal Internal — Haisya Pre School';
 
 const DEFAULT_BOOT: BootstrapStatus = {
@@ -134,25 +136,85 @@ interface BootstrapStatus {
 }
 
 const NAV_ICON_MAP: Record<string, React.ComponentType<{ className?: string }>> = {
-  dashboard: LayoutDashboard,
-  students: Users,
-  classes: Layers,
-  teachers: GraduationCap,
-  curriculum: BookOpen,
-  indicators: ListChecks,
-  attendance: CalendarCheck2,
-  daily: ClipboardCheck,
-  weekly: CalendarRange,
-  monthly: BarChart3,
-  semester: FileText,
-  portfolio: Images,
-  timeline: History,
-  idp: Target,
-  'parent-portal': MessageSquareHeart,
-  analytics: PieChart,
-  excel: FileSpreadsheet,
-  users: Shield,
-  settings: Settings,
+  beranda: LayoutDashboard,
+  spmb: UserPlus,
+  'murid-kelas': Users,
+  presensi: CalendarCheck2,
+  pembelajaran: BookOpen,
+  'hafalan-adab': BookHeart,
+  raport: FileText,
+  spp: Wallet,
+  komunikasi: MessageSquareHeart,
+  pengaturan: Settings,
+};
+
+interface SubTabItem {
+  id: string;
+  label: string;
+  roles?: UserRole[];
+}
+
+const SUB_TABS: Record<string, SubTabItem[]> = {
+  'murid-kelas': [
+    { id: 'students', label: 'Murid' },
+    { id: 'classes', label: 'Kelas', roles: ['SUPER_ADMIN', 'KEPALA_SEKOLAH', 'GURU_KELAS'] },
+    { id: 'teachers', label: 'Guru & Pendamping', roles: ['SUPER_ADMIN', 'KEPALA_SEKOLAH'] },
+  ],
+  pembelajaran: [
+    { id: 'lesson-plans', label: 'Tema & RPPH' },
+    { id: 'daily', label: 'Laporan Harian' },
+    { id: 'weekly', label: 'Mingguan' },
+    { id: 'monthly', label: 'Bulanan', roles: ['SUPER_ADMIN', 'KEPALA_SEKOLAH', 'GURU_KELAS'] },
+    { id: 'portfolio', label: 'Portofolio' },
+    { id: 'curriculum', label: 'Kurikulum', roles: ['SUPER_ADMIN', 'KEPALA_SEKOLAH', 'GURU_KELAS'] },
+    { id: 'indicators', label: 'Indikator', roles: ['SUPER_ADMIN', 'KEPALA_SEKOLAH', 'GURU_KELAS'] },
+    { id: 'timeline', label: 'Timeline', roles: ['SUPER_ADMIN', 'KEPALA_SEKOLAH', 'GURU_KELAS'] },
+    { id: 'idp', label: 'Rencana IDP', roles: ['SUPER_ADMIN', 'KEPALA_SEKOLAH', 'GURU_KELAS'] },
+  ],
+  raport: [
+    { id: 'semester', label: 'Raport Semester' },
+    { id: 'analytics', label: 'Analitik Sekolah', roles: ['SUPER_ADMIN', 'KEPALA_SEKOLAH'] },
+    { id: 'excel', label: 'Impor / Ekspor Excel', roles: ['SUPER_ADMIN', 'KEPALA_SEKOLAH', 'GURU_KELAS'] },
+  ],
+  pengaturan: [
+    { id: 'settings', label: 'Profil & Akademik', roles: ['SUPER_ADMIN', 'KEPALA_SEKOLAH'] },
+    { id: 'users', label: 'Pengguna & Peran', roles: ['SUPER_ADMIN'] },
+  ],
+};
+
+const ROUTE_ALIAS_MAP: Record<string, { menu: string; sub?: string }> = {
+  dashboard: { menu: 'beranda' },
+  beranda: { menu: 'beranda' },
+  'spmb-admin': { menu: 'spmb' },
+  spmb: { menu: 'spmb' },
+  'murid-kelas': { menu: 'murid-kelas', sub: 'students' },
+  students: { menu: 'murid-kelas', sub: 'students' },
+  classes: { menu: 'murid-kelas', sub: 'classes' },
+  teachers: { menu: 'murid-kelas', sub: 'teachers' },
+  presensi: { menu: 'presensi' },
+  attendance: { menu: 'presensi' },
+  pembelajaran: { menu: 'pembelajaran', sub: 'lesson-plans' },
+  'lesson-plans': { menu: 'pembelajaran', sub: 'lesson-plans' },
+  daily: { menu: 'pembelajaran', sub: 'daily' },
+  weekly: { menu: 'pembelajaran', sub: 'weekly' },
+  monthly: { menu: 'pembelajaran', sub: 'monthly' },
+  portfolio: { menu: 'pembelajaran', sub: 'portfolio' },
+  curriculum: { menu: 'pembelajaran', sub: 'curriculum' },
+  indicators: { menu: 'pembelajaran', sub: 'indicators' },
+  timeline: { menu: 'pembelajaran', sub: 'timeline' },
+  idp: { menu: 'pembelajaran', sub: 'idp' },
+  'hafalan-adab': { menu: 'hafalan-adab' },
+  'parent-portal': { menu: 'hafalan-adab' },
+  raport: { menu: 'raport', sub: 'semester' },
+  semester: { menu: 'raport', sub: 'semester' },
+  analytics: { menu: 'raport', sub: 'analytics' },
+  excel: { menu: 'raport', sub: 'excel' },
+  spp: { menu: 'spp' },
+  keuangan: { menu: 'spp' },
+  komunikasi: { menu: 'komunikasi' },
+  pengaturan: { menu: 'pengaturan', sub: 'settings' },
+  settings: { menu: 'pengaturan', sub: 'settings' },
+  users: { menu: 'pengaturan', sub: 'users' },
 };
 
 export default function App() {
@@ -164,7 +226,13 @@ export default function App() {
   const [loadingWorkspace, setLoadingWorkspace] = useState(false);
   const [workspaceError, setWorkspaceError] = useState('');
 
-  const [activeView, setActiveView] = useState('dashboard');
+  const [activeView, setActiveView] = useState('beranda');
+  const [activeSubTab, setActiveSubTab] = useState<Record<string, string>>({
+    'murid-kelas': 'students',
+    pembelajaran: 'lesson-plans',
+    raport: 'semester',
+    pengaturan: 'settings',
+  });
   const [selectedStudentId, setSelectedStudentId] = useState<string | undefined>(undefined);
   const [activeSemesterId, setActiveSemesterId] = useState('');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -194,13 +262,10 @@ export default function App() {
 
   useEffect(() => {
     if (typeof document === 'undefined') return;
-    document.title = portalMode === 'internal' || user ? INTERNAL_TITLE : PUBLIC_TITLE;
-    const robots = document.querySelector('meta[name="robots"]');
-    if (robots) {
-      robots.setAttribute(
-        'content',
-        portalMode === 'internal' || user ? 'noindex, nofollow' : 'index, follow'
-      );
+    if (portalMode === 'internal' || user) {
+      document.title = INTERNAL_TITLE;
+      const robots = document.querySelector('meta[name="robots"]');
+      if (robots) robots.setAttribute('content', 'noindex, nofollow');
     }
   }, [portalMode, user]);
 
@@ -293,7 +358,7 @@ export default function App() {
     setPreviewRoleHeader(null);
     setUser(authedUser);
     setActiveRole(role);
-    setActiveView('dashboard');
+    setActiveView('beranda');
     navigatePortal('internal');
     await loadWorkspace();
   };
@@ -312,7 +377,7 @@ export default function App() {
       await loadWorkspace();
       const allowed = NAV_ITEMS.filter((item) => item.roles.includes(res.activeRole));
       if (!allowed.some((i) => i.id === activeView)) {
-        setActiveView('dashboard');
+        setActiveView('beranda');
       }
     } catch (err) {
       setWorkspaceError(err instanceof Error ? err.message : 'Gagal beralih peran.');
@@ -358,7 +423,7 @@ export default function App() {
     setPreviewRoleHeader(null);
     setUser(null);
     setWorkspace(null);
-    setActiveView('dashboard');
+    setActiveView('beranda');
     await loadBootstrap();
   };
 
@@ -367,21 +432,32 @@ export default function App() {
     [activeRole]
   );
 
-  const groupedNav = useMemo(() => {
-    const groups = new Map<string, typeof visibleNavItems>();
-    for (const item of visibleNavItems) {
-      const list = groups.get(item.group) ?? [];
-      list.push(item);
-      groups.set(item.group, list);
-    }
-    return Array.from(groups.entries());
-  }, [visibleNavItems]);
-
   const navigateTo = (view: string, studentId?: string) => {
     if (studentId) setSelectedStudentId(studentId);
-    setActiveView(view);
+    const mapped = ROUTE_ALIAS_MAP[view];
+    if (mapped) {
+      setActiveView(mapped.menu);
+      if (mapped.sub) {
+        setActiveSubTab((prev) => ({ ...prev, [mapped.menu]: mapped.sub! }));
+      }
+    } else {
+      setActiveView(view);
+    }
     setMobileMenuOpen(false);
   };
+
+  const getAllowedSubTabs = (menuId: string): SubTabItem[] => {
+    const raw = SUB_TABS[menuId] ?? [];
+    return raw.filter((t) => !t.roles || t.roles.includes(activeRole));
+  };
+
+  const currentSubTabs = getAllowedSubTabs(activeView);
+  const currentSubId =
+    currentSubTabs.length > 0
+      ? currentSubTabs.some((t) => t.id === activeSubTab[activeView])
+        ? activeSubTab[activeView]
+        : currentSubTabs[0].id
+      : '';
 
   if (bootError && portalMode === 'internal') {
     return (
@@ -488,35 +564,46 @@ export default function App() {
             </select>
           </div>
         )}
-        {groupedNav.map(([group, items]) => (
-          <div key={group}>
-            <div className="px-3 mb-1.5 text-[11px] font-medium text-[#A9BCAf]">
-              {group}
-            </div>
-            <ul className="space-y-0.5">
-              {items.map((item) => {
-                const Icon = NAV_ICON_MAP[item.id] ?? FileText;
-                const active = activeView === item.id;
-                return (
-                  <li key={item.id}>
-                    <button
-                      type="button"
-                      onClick={() => navigateTo(item.id)}
-                      className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-[13px] transition-colors cursor-pointer text-left ${
-                        active
-                          ? 'bg-[#267451] text-white font-medium shadow-[inset_0_0_0_1px_rgba(197,165,104,0.35)]'
-                          : 'text-[#D6E3DB] hover:bg-white/10 hover:text-white'
-                      }`}
-                    >
-                      <Icon className={`w-4 h-4 shrink-0 ${active ? 'text-[#E8D5A8]' : 'opacity-85'}`} />
-                      <span className="truncate">{item.label}</span>
-                    </button>
-                  </li>
-                );
-              })}
-            </ul>
-          </div>
-        ))}
+        <ul className="space-y-1">
+          {visibleNavItems.map((item) => {
+            const Icon = NAV_ICON_MAP[item.id] ?? FileText;
+            const active = activeView === item.id;
+            const spmbNewCount =
+              item.id === 'spmb' && workspace?.spmbSummary?.tableReady
+                ? workspace.spmbSummary.newCount
+                : 0;
+            const sppPendingCount =
+              item.id === 'spp' &&
+              workspace?.sppSummary?.tableReady &&
+              activeRole !== 'ORANG_TUA'
+                ? workspace.sppSummary.pendingVerificationCount
+                : 0;
+            const badgeCount = spmbNewCount || sppPendingCount;
+            return (
+              <li key={item.id}>
+                <button
+                  type="button"
+                  onClick={() => navigateTo(item.id)}
+                  className={`w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-lg text-[13.5px] transition-colors cursor-pointer text-left ${
+                    active
+                      ? 'bg-[#267451] text-white font-medium shadow-[inset_0_0_0_1px_rgba(197,165,104,0.35)]'
+                      : 'text-[#D6E3DB] hover:bg-white/10 hover:text-white'
+                  }`}
+                >
+                  <span className="flex items-center gap-2.5 min-w-0">
+                    <Icon className={`w-4 h-4 shrink-0 ${active ? 'text-[#E8D5A8]' : 'opacity-85'}`} />
+                    <span className="truncate">{item.label}</span>
+                  </span>
+                  {badgeCount > 0 && (
+                    <span className="min-w-[20px] h-5 px-1.5 rounded-full bg-[#FFC915] text-[#0F2A33] text-[11px] font-bold inline-flex items-center justify-center shrink-0">
+                      {badgeCount}
+                    </span>
+                  )}
+                </button>
+              </li>
+            );
+          })}
+        </ul>
       </nav>
 
       <div className="p-4 border-t border-white/10 space-y-3">
@@ -596,7 +683,7 @@ export default function App() {
             <div className="text-xs sm:text-sm text-[#647068] truncate">
               <span className="hidden sm:inline">{workspace?.school.name ?? boot.schoolName} / </span>
               <strong className="text-[#123D30] font-semibold">
-                {currentNav?.label ?? 'Dashboard'}
+                {currentNav?.label ?? 'Beranda'}
               </strong>
             </div>
           </div>
@@ -625,6 +712,8 @@ export default function App() {
               >
                 <option value="SUPER_ADMIN">Peran: Super Admin</option>
                 <option value="KEPALA_SEKOLAH">Peran: Kepala Sekolah</option>
+                <option value="ADMIN_SPMB">Peran: Admin SPMB</option>
+                <option value="BENDAHARA">Peran: Bendahara</option>
                 <option value="GURU_KELAS">Peran: Guru Kelas</option>
                 <option value="GURU_PENDAMPING">Peran: Guru Pendamping</option>
                 <option value="ORANG_TUA">Peran: Orang Tua</option>
@@ -650,79 +739,165 @@ export default function App() {
             </div>
           ) : workspace ? (
             <Suspense fallback={<ViewFallback />}>
-              {activeView === 'dashboard' && (
+              {currentSubTabs.length > 1 && (
+                <div className="mb-5 flex flex-wrap gap-1.5 pb-3 border-b border-[#DFD6C3] no-print">
+                  {currentSubTabs.map((sub) => {
+                    const active = sub.id === currentSubId;
+                    return (
+                      <button
+                        key={sub.id}
+                        type="button"
+                        onClick={() =>
+                          setActiveSubTab((prev) => ({ ...prev, [activeView]: sub.id }))
+                        }
+                        className={`px-3.5 py-2 rounded-lg text-xs font-medium border transition-colors cursor-pointer whitespace-nowrap ${
+                          active
+                            ? 'bg-[#123D30] text-white border-[#123D30]'
+                            : 'bg-white text-[#4B5850] border-[#DFD6C3] hover:bg-[#FAF8F3]'
+                        }`}
+                      >
+                        {sub.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
+              {activeView === 'beranda' && (
                 <DashboardView
                   data={workspace}
                   activeSemesterId={activeSemesterId}
                   onNavigate={navigateTo}
+                  onRefresh={loadWorkspace}
                 />
               )}
-              {activeView === 'students' && (
+
+              {activeView === 'spmb' && (
+                <SpmbAdminView
+                  data={workspace}
+                  onRefreshWorkspace={loadWorkspace}
+                  onOpenStudentReport={(id) => navigateTo('raport', id)}
+                />
+              )}
+
+              {activeView === 'murid-kelas' && currentSubId === 'students' && (
                 <StudentsView
                   data={workspace}
                   activeSemesterId={activeSemesterId}
                   onRefresh={loadWorkspace}
-                  onOpenStudentReport={(id) => navigateTo('semester', id)}
+                  onOpenStudentReport={(id) => navigateTo('raport', id)}
                 />
               )}
-              {activeView === 'classes' && (
+              {activeView === 'murid-kelas' && currentSubId === 'classes' && (
                 <ClassesView
                   data={workspace}
                   activeSemesterId={activeSemesterId}
                   onRefresh={loadWorkspace}
                 />
               )}
-              {activeView === 'teachers' && (
+              {activeView === 'murid-kelas' && currentSubId === 'teachers' && (
                 <TeachersView
                   data={workspace}
                   activeSemesterId={activeSemesterId}
                   onRefresh={loadWorkspace}
                 />
               )}
-              {activeView === 'curriculum' && (
-                <CurriculumView
-                  data={workspace}
-                  activeSemesterId={activeSemesterId}
-                  onRefresh={loadWorkspace}
-                />
-              )}
-              {activeView === 'indicators' && (
-                <IndicatorsView
-                  data={workspace}
-                  activeSemesterId={activeSemesterId}
-                  onRefresh={loadWorkspace}
-                />
-              )}
-              {activeView === 'attendance' && (
+
+              {activeView === 'presensi' && (
                 <AttendanceView
                   data={workspace}
                   activeSemesterId={activeSemesterId}
                   onRefresh={loadWorkspace}
                 />
               )}
-              {activeView === 'daily' && (
+
+              {activeView === 'pembelajaran' && currentSubId === 'lesson-plans' && (
+                <LessonPlansView
+                  data={workspace}
+                  activeSemesterId={activeSemesterId}
+                  onRefresh={loadWorkspace}
+                />
+              )}
+              {activeView === 'pembelajaran' && currentSubId === 'daily' && (
                 <DailyReportsView
                   data={workspace}
                   activeSemesterId={activeSemesterId}
                   onRefresh={loadWorkspace}
-                  onOpenAttendance={() => navigateTo('attendance')}
+                  onOpenAttendance={() => navigateTo('presensi')}
                 />
               )}
-              {activeView === 'weekly' && (
+              {activeView === 'pembelajaran' && currentSubId === 'weekly' && (
                 <WeeklyReportsView
                   data={workspace}
                   activeSemesterId={activeSemesterId}
                   onRefresh={loadWorkspace}
                 />
               )}
-              {activeView === 'monthly' && (
+              {activeView === 'pembelajaran' && currentSubId === 'monthly' && (
                 <MonthlyReportsView
                   data={workspace}
                   activeSemesterId={activeSemesterId}
                   onRefresh={loadWorkspace}
                 />
               )}
-              {activeView === 'semester' && (
+              {activeView === 'pembelajaran' && currentSubId === 'portfolio' && (
+                <PortfolioView
+                  data={workspace}
+                  activeSemesterId={activeSemesterId}
+                  onRefresh={loadWorkspace}
+                />
+              )}
+              {activeView === 'pembelajaran' && currentSubId === 'curriculum' && (
+                <CurriculumView
+                  data={workspace}
+                  activeSemesterId={activeSemesterId}
+                  onRefresh={loadWorkspace}
+                />
+              )}
+              {activeView === 'pembelajaran' && currentSubId === 'indicators' && (
+                <IndicatorsView
+                  data={workspace}
+                  activeSemesterId={activeSemesterId}
+                  onRefresh={loadWorkspace}
+                />
+              )}
+              {activeView === 'pembelajaran' && currentSubId === 'timeline' && (
+                <TimelineView
+                  data={workspace}
+                  activeSemesterId={activeSemesterId}
+                  onRefresh={loadWorkspace}
+                />
+              )}
+              {activeView === 'pembelajaran' && currentSubId === 'idp' && (
+                <IdpView
+                  data={workspace}
+                  activeSemesterId={activeSemesterId}
+                  onRefresh={loadWorkspace}
+                />
+              )}
+
+              {activeView === 'hafalan-adab' &&
+                (workspace.activeRole === 'ORANG_TUA' ? (
+                  <ParentHomeView
+                    data={workspace}
+                    activeSemesterId={activeSemesterId}
+                    initialStudentId={selectedStudentId}
+                    onRefresh={loadWorkspace}
+                    onOpenReport={(id) => navigateTo('raport', id)}
+                    onOpenSpp={(id) => navigateTo('spp', id)}
+                  />
+                ) : (
+                  <TeacherParentHubView
+                    data={workspace}
+                    activeSemesterId={activeSemesterId}
+                    initialStudentId={selectedStudentId}
+                    mode="hafalan-adab"
+                    onRefresh={loadWorkspace}
+                    onOpenReport={(id) => navigateTo('raport', id)}
+                  />
+                ))}
+
+              {activeView === 'raport' && currentSubId === 'semester' && (
                 <SemesterReportView
                   data={workspace}
                   activeSemesterId={activeSemesterId}
@@ -730,59 +905,60 @@ export default function App() {
                   onRefresh={loadWorkspace}
                 />
               )}
-              {activeView === 'portfolio' && (
-                <PortfolioView
-                  data={workspace}
-                  activeSemesterId={activeSemesterId}
-                  onRefresh={loadWorkspace}
-                />
-              )}
-              {activeView === 'timeline' && (
-                <TimelineView
-                  data={workspace}
-                  activeSemesterId={activeSemesterId}
-                  onRefresh={loadWorkspace}
-                />
-              )}
-              {activeView === 'idp' && (
-                <IdpView
-                  data={workspace}
-                  activeSemesterId={activeSemesterId}
-                  onRefresh={loadWorkspace}
-                />
-              )}
-              {activeView === 'parent-portal' && (
-                <ParentPortalView
-                  data={workspace}
-                  activeSemesterId={activeSemesterId}
-                  initialStudentId={selectedStudentId}
-                  onRefresh={loadWorkspace}
-                  onOpenReport={(id) => navigateTo('semester', id)}
-                />
-              )}
-              {activeView === 'analytics' && (
+              {activeView === 'raport' && currentSubId === 'analytics' && (
                 <AnalyticsView
                   data={workspace}
                   activeSemesterId={activeSemesterId}
                   onRefresh={loadWorkspace}
                 />
               )}
-              {activeView === 'excel' && (
+              {activeView === 'raport' && currentSubId === 'excel' && (
                 <ExcelView
                   data={workspace}
                   activeSemesterId={activeSemesterId}
                   onRefresh={loadWorkspace}
                 />
               )}
-              {activeView === 'users' && (
-                <UsersView
+
+              {activeView === 'spp' && (
+                <SppView
+                  data={workspace}
+                  activeSemesterId={activeSemesterId}
+                  initialStudentId={selectedStudentId}
+                  onRefresh={loadWorkspace}
+                />
+              )}
+
+              {activeView === 'komunikasi' &&
+                (workspace.activeRole === 'ORANG_TUA' ? (
+                  <ParentHomeView
+                    data={workspace}
+                    activeSemesterId={activeSemesterId}
+                    initialStudentId={selectedStudentId}
+                    onRefresh={loadWorkspace}
+                    onOpenReport={(id) => navigateTo('raport', id)}
+                    onOpenSpp={(id) => navigateTo('spp', id)}
+                  />
+                ) : (
+                  <TeacherParentHubView
+                    data={workspace}
+                    activeSemesterId={activeSemesterId}
+                    initialStudentId={selectedStudentId}
+                    mode="komunikasi"
+                    onRefresh={loadWorkspace}
+                    onOpenReport={(id) => navigateTo('raport', id)}
+                  />
+                ))}
+
+              {activeView === 'pengaturan' && currentSubId === 'settings' && (
+                <SettingsView
                   data={workspace}
                   activeSemesterId={activeSemesterId}
                   onRefresh={loadWorkspace}
                 />
               )}
-              {activeView === 'settings' && (
-                <SettingsView
+              {activeView === 'pengaturan' && currentSubId === 'users' && (
+                <UsersView
                   data={workspace}
                   activeSemesterId={activeSemesterId}
                   onRefresh={loadWorkspace}

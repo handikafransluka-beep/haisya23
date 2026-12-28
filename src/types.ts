@@ -1,6 +1,8 @@
 export type UserRole =
   | 'SUPER_ADMIN'
   | 'KEPALA_SEKOLAH'
+  | 'ADMIN_SPMB'
+  | 'BENDAHARA'
   | 'GURU_KELAS'
   | 'GURU_PENDAMPING'
   | 'ORANG_TUA';
@@ -90,10 +92,13 @@ export interface ParentProfile {
   updatedAt: string;
 }
 
+export type CampusCode = 'PUSAT' | 'CABANG_DUTA_BINTARO';
+
 export interface ClassRoom {
   id: string;
   name: string;
   phase: string;
+  campus: CampusCode;
   academicYearId: string;
   homeroomTeacherId?: string | null;
   assistantTeacherIds: string[];
@@ -119,6 +124,7 @@ export interface Student {
   parentId?: string | null;
   address: string;
   classId: string;
+  campus: CampusCode;
   status: 'AKTIF' | 'LULUS' | 'PINDAH' | 'CUTI';
   specialNote: string;
   createdAt: string;
@@ -467,6 +473,13 @@ export interface DatabasePayload {
   portfolios: PortfolioItem[];
   developmentPlans: IndividualDevelopmentPlan[];
   parentFeedback: ParentFeedback[];
+  hafalanRecords: HafalanRecord[];
+  mutabaahLogs: MutabaahLog[];
+  leaveRequests: LeaveRequest[];
+  parentMessages: ParentMessage[];
+  parentHubTablesReady?: boolean;
+  lessonPlans?: LessonPlan[];
+  lessonPlansReady?: boolean;
   notifications: AppNotification[];
   auditLogs: AuditLog[];
 }
@@ -474,6 +487,286 @@ export interface DatabasePayload {
 export interface NavItem {
   id: string;
   label: string;
-  group: 'Utama' | 'Master Data' | 'Penilaian & Laporan' | 'Tumbuh Kembang' | 'Sistem';
+  group?: string;
   roles: UserRole[];
 }
+
+export type SpmbStatus =
+  | 'MENUNGGU'
+  | 'TERVERIFIKASI'
+  | 'OBSERVASI'
+  | 'DITERIMA'
+  | 'CADANGAN'
+  | 'DITOLAK'
+  | 'SUDAH_JADI_MURID';
+
+export type SpmbCampus = 'PUSAT' | 'CABANG_DUTA_BINTARO';
+export type SpmbPaymentStatus = 'BELUM_BAYAR' | 'MENUNGGU_CEK' | 'LUNAS';
+export type SpmbDocType = 'kk' | 'akta' | 'payment';
+
+export interface SpmbDocumentMeta {
+  fileName: string;
+  mimeType: string;
+  uploaded: boolean;
+  signedUrl?: string | null;
+}
+
+export interface SpmbRegistration {
+  id: string;
+  registrationCode: string;
+  status: SpmbStatus;
+  childFullName: string;
+  childNickname: string;
+  childGender: 'L' | 'P';
+  childBirthPlace: string;
+  childBirthDate: string;
+  campus: SpmbCampus;
+  programLevel: string;
+  specialNote: string;
+  guardianName: string;
+  guardianRelation: 'Ayah' | 'Ibu' | 'Wali';
+  guardianPhone: string;
+  guardianEmail: string;
+  address: string;
+  documents: {
+    kk: SpmbDocumentMeta;
+    akta: SpmbDocumentMeta;
+    payment: SpmbDocumentMeta;
+  };
+  paymentStatus: SpmbPaymentStatus;
+  observationDate: string;
+  observationSlot: string;
+  observationNote: string;
+  consentAccepted: boolean;
+  consentAcceptedAt: string;
+  adminNote: string;
+  publicStatusNote: string;
+  convertedStudentId: string | null;
+  convertedAt: string | null;
+  convertedBy: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface SpmbPublicStatusResult {
+  registrationCode: string;
+  status: SpmbStatus;
+  childLabel: string;
+  campus: SpmbCampus;
+  programLevel: string;
+  paymentStatus: SpmbPaymentStatus;
+  observationDate: string;
+  observationSlot: string;
+  publicStatusNote: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type HafalanCategory = 'SURAH' | 'DOA' | 'HADITS' | 'IQRA';
+export type HafalanStatus = 'MULAI' | 'PROSES' | 'LANCAR' | 'MURAJAAH';
+
+export interface HafalanRecord {
+  id: string;
+  studentId: string;
+  classId: string;
+  semesterId?: string | null;
+  category: HafalanCategory;
+  title: string;
+  targetRange: string;
+  status: HafalanStatus;
+  recordedDate: string;
+  teacherNote: string;
+  recordedBy?: string | null;
+  recordedByName: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface MutabaahLog {
+  id: string;
+  studentId: string;
+  classId: string;
+  semesterId?: string | null;
+  logDate: string;
+  prayerDone: boolean;
+  murajaahDone: boolean;
+  adabDone: boolean;
+  independenceDone: boolean;
+  sleepOnTime: boolean;
+  note: string;
+  parentUserId?: string | null;
+  parentName: string;
+  teacherSeenBy?: string | null;
+  teacherSeenAt?: string | null;
+  teacherComment: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type LeaveRequestType = 'SAKIT' | 'IZIN';
+export type LeaveRequestStatus = 'MENUNGGU' | 'DITERIMA' | 'DITOLAK';
+
+export interface LeaveRequest {
+  id: string;
+  studentId: string;
+  classId: string;
+  semesterId?: string | null;
+  leaveType: LeaveRequestType;
+  startDate: string;
+  endDate: string;
+  reason: string;
+  status: LeaveRequestStatus;
+  submittedBy?: string | null;
+  submittedByName: string;
+  reviewedBy?: string | null;
+  reviewedByName: string;
+  reviewedAt?: string | null;
+  reviewNote: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ParentMessage {
+  id: string;
+  studentId: string;
+  classId: string;
+  senderUserId?: string | null;
+  senderName: string;
+  senderRole: UserRole;
+  body: string;
+  isReadByTeacher: boolean;
+  isReadByParent: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type LessonPlanType = 'TEMA' | 'RPPH';
+export type LessonPlanStatus = 'DRAFT' | 'SIAP' | 'SELESAI';
+export type LessonPlanCampus = 'SEMUA' | CampusCode;
+
+export interface LessonPlan {
+  id: string;
+  semesterId: string;
+  classId?: string | null;
+  campus: LessonPlanCampus;
+  planType: LessonPlanType;
+  title: string;
+  theme: string;
+  subTheme: string;
+  weekNumber?: number | null;
+  planDate?: string | null;
+  ageGroup: string;
+  adabFocus: string;
+  hafalanFocus: string;
+  objectives: string;
+  materials: string;
+  openingActivity: string;
+  coreActivity: string;
+  closingActivity: string;
+  assessmentPlan: string;
+  status: LessonPlanStatus;
+  createdBy?: string | null;
+  createdByName: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface SpmbSummaryStats {
+  tableReady: boolean;
+  newCount: number;
+  totalCount: number;
+  observationCount: number;
+  acceptedCount: number;
+  byCampus: {
+    PUSAT: { newCount: number; totalCount: number };
+    CABANG_DUTA_BINTARO: { newCount: number; totalCount: number };
+  };
+}
+
+export type SppFeeCategory =
+  | 'SPP_BULANAN'
+  | 'UANG_GEDUNG'
+  | 'KEGIATAN'
+  | 'SERAGAM'
+  | 'BUKU'
+  | 'LAINNYA';
+
+export type SppBillingCycle = 'BULANAN' | 'SEKALI' | 'SEMESTER';
+
+export type SppInvoiceStatus =
+  | 'BELUM_BAYAR'
+  | 'MENUNGGU_VERIFIKASI'
+  | 'LUNAS'
+  | 'DITOLAK'
+  | 'DIBATALKAN';
+
+export interface SppFeeType {
+  id: string;
+  name: string;
+  category: SppFeeCategory;
+  campus: LessonPlanCampus;
+  amount: number;
+  billingCycle: SppBillingCycle;
+  description: string;
+  isActive: boolean;
+  createdBy?: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface SppInvoice {
+  id: string;
+  invoiceNumber: string;
+  studentId: string;
+  classId: string;
+  campus: CampusCode;
+  semesterId?: string | null;
+  feeTypeId?: string | null;
+  feeTypeName: string;
+  billingMonth: number;
+  billingYear: number;
+  amount: number;
+  dueDate: string;
+  status: SppInvoiceStatus;
+  paymentMethod: string;
+  paymentDate?: string | null;
+  hasProof: boolean;
+  proofFileName: string;
+  proofMimeType: string;
+  proofUploadedAt?: string | null;
+  proofNote: string;
+  verifiedBy?: string | null;
+  verifiedByName: string;
+  verifiedAt?: string | null;
+  verificationNote: string;
+  createdBy?: string | null;
+  createdByName: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface SppStatusLog {
+  id: string;
+  invoiceId: string;
+  studentId: string;
+  action: string;
+  previousStatus: string;
+  newStatus: string;
+  note: string;
+  actorId?: string | null;
+  actorName: string;
+  actorRole: string;
+  createdAt: string;
+}
+
+export interface SppSummaryStats {
+  tableReady: boolean;
+  pendingVerificationCount: number;
+  unpaidCount: number;
+  overdueCount: number;
+  paidCount: number;
+  totalBilledAmount: number;
+  totalPaidAmount: number;
+  totalArrearsAmount: number;
+}
+

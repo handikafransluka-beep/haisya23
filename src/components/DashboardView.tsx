@@ -11,21 +11,30 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import { ArrowRight, CalendarCheck2, FileSpreadsheet, ClipboardCheck, FileText } from 'lucide-react';
-import type { WorkspaceData } from '../lib/api';
 import {
-  ATTENDANCE_STATUS_META,
-  getLocalToday,
-  getMergedAttendanceRecords,
-  getStudentAttendanceSummary,
-} from '../lib/attendance';
-import { DEFAULT_PRINCIPAL_NAME, formatDateId, WORKFLOW_LABELS } from '../lib/constants';
+  CalendarCheck2,
+  ClipboardCheck,
+  FileSpreadsheet,
+  FileText,
+  UserPlus,
+  Wallet,
+} from 'lucide-react';
+import type { WorkspaceData } from '../lib/api';
+import { getLocalToday, getMergedAttendanceRecords } from '../lib/attendance';
+import { formatRupiah, isInvoiceOverdue } from '../lib/spp';
+import {
+  CAMPUS_OPTIONS,
+  DEFAULT_PRINCIPAL_NAME,
+  formatDateId,
+  getCampusShortLabel,
+} from '../lib/constants';
+import type { CampusCode } from '../types';
 import { PreTeachingAttendanceBanner } from './AttendanceView';
+import { ParentHomeView } from './ParentHomeView';
 import { Button, MetricBlock, PageHeader, SafeLogo, WorkflowStatusText } from './ui';
 import {
   BRAND_POSITIONING,
   BRAND_STATEMENT,
-  BRAND_TAGLINE,
   FivePillarsStrip,
   NUSANTARA_IMAGES,
 } from './NusantaraMotifs';
@@ -34,19 +43,59 @@ interface DashboardViewProps {
   data: WorkspaceData;
   activeSemesterId: string;
   onNavigate: (view: string, studentId?: string) => void;
+  onRefresh: () => Promise<void>;
 }
 
 export function DashboardView({
   data,
   activeSemesterId,
   onNavigate,
+  onRefresh,
 }: DashboardViewProps) {
   const isParent = data.activeRole === 'ORANG_TUA';
+  const isAdminSpmb = data.activeRole === 'ADMIN_SPMB';
+  const isBendahara = data.activeRole === 'BENDAHARA';
+  const canSeeSpmb =
+    data.activeRole === 'SUPER_ADMIN' ||
+    data.activeRole === 'KEPALA_SEKOLAH' ||
+    data.activeRole === 'ADMIN_SPMB';
+
   const [heroImgFailed, setHeroImgFailed] = useState(false);
+  const [campusFilter, setCampusFilter] = useState<'ALL' | CampusCode>('ALL');
+
+  const today = getLocalToday();
+  const activeSem = data.semesters.find((s) => s.id === activeSemesterId);
+  const activeYear = data.academicYears.find((y) => y.id === activeSem?.academicYearId);
+
+  const scopedClasses = useMemo(
+    () =>
+      campusFilter === 'ALL'
+        ? data.classes
+        : data.classes.filter((c) => (c.campus ?? 'PUSAT') === campusFilter),
+    [data.classes, campusFilter]
+  );
+
+  const scopedStudents = useMemo(
+    () =>
+      campusFilter === 'ALL'
+        ? data.students
+        : data.students.filter((s) => (s.campus ?? 'PUSAT') === campusFilter),
+    [data.students, campusFilter]
+  );
+
+  const activeStudents = useMemo(
+    () => scopedStudents.filter((s) => s.status === 'AKTIF'),
+    [scopedStudents]
+  );
+
+  const scopedStudentIds = useMemo(
+    () => new Set(scopedStudents.map((s) => s.id)),
+    [scopedStudents]
+  );
 
   const stats = useMemo(() => {
     const semBase = data.baselineAssessments.filter(
-      (b) => b.semesterId === activeSemesterId
+      (b) => b.semesterId === activeSemesterId && scopedStudentIds.has(b.studentId)
     );
     const generalBase = semBase.filter((b) => b.scaleType === 'UMUM' && b.normalizedValue);
     const btqBase = semBase.filter((b) => b.scaleType === 'BTQ' && b.normalizedValue);
@@ -66,13 +115,44 @@ export function DashboardView({
     });
 
     const semReports = data.semesterReports.filter(
-      (r) => r.semesterId === activeSemesterId
+      (r) => r.semesterId === activeSemesterId && scopedStudentIds.has(r.studentId)
     );
     const narrativeCount = semReports.filter((r) => r.narrative.trim().length > 0).length;
     const pendingApproval = semReports.filter(
       (r) => r.status === 'REVIEW_GURU' || r.status === 'REVIEW_KEPSEK'
     ).length;
     const publishedCount = semReports.filter((r) => r.status === 'PUBLISHED').length;
+
+    // Hadir hari ini
+    const mergedAtt = getMergedAttendanceRecords(data);
+    const activeIds = new Set(activeStudents.map((s) => s.id));
+    const todayAtt = mergedAtt.filter((r) => r.date === today && activeIds.has(r.studentId));
+    const hadirToday = todayAtt.filter((r) => r.status === 'HADIR').length;
+
+    // Laporan belum diisi hari ini (murid aktif tanpa laporan harian/observasi hari ini)
+    const reportedTodayIds = new Set<string>();
+    data.dailyReports
+      .filter((dr) => dr.date === today && activeIds.has(dr.studentId))
+      .forEach((dr) => {
+        const hasContent =
+          Boolean(dr.learningActivity?.trim()) ||
+          Boolean(dr.worshipActivity?.trim()) ||
+          Boolean(dr.behavior?.trim()) ||
+          Boolean(dr.teacherNotes?.trim());
+        if (hasContent) reportedTodayIds.add(dr.studentId);
+      });
+    data.observations
+      .filter((o) => (o.observedAt || o.createdAt).slice(0, 10) === today && activeIds.has(o.studentId))
+      .forEach((o) => reportedTodayIds.add(o.studentId));
+    const missingDailyReports = activeStudents.filter((s) => !reportedTodayIds.has(s.id)).length;
+
+    // Pendaftar baru SPMB
+    const spmb = data.spmbSummary;
+    const newApplicants = spmb
+      ? campusFilter === 'ALL'
+        ? spmb.newCount
+        : spmb.byCampus[campusFilter]?.newCount ?? 0
+      : null;
 
     const domainChart = data.domains
       .filter((d) => d.scaleType === 'UMUM')
@@ -91,8 +171,8 @@ export function DashboardView({
         };
       });
 
-    const completionPct = data.students.length
-      ? Math.round((narrativeCount / data.students.length) * 100)
+    const completionPct = scopedStudents.length
+      ? Math.round((narrativeCount / scopedStudents.length) * 100)
       : 0;
 
     const anomalyCount = semBase.filter((b) => Boolean(b.warningFlag)).length;
@@ -113,95 +193,184 @@ export function DashboardView({
       pendingApproval,
       publishedCount,
       anomalyCount,
+      hadirToday,
+      recordedAttToday: todayAtt.length,
+      missingDailyReports,
+      reportedTodayCount: reportedTodayIds.size,
+      newApplicants,
     };
-  }, [data, activeSemesterId]);
-
-  const activeSem = data.semesters.find((s) => s.id === activeSemesterId);
-  const activeYear = data.academicYears.find((y) => y.id === activeSem?.academicYearId);
+  }, [data, activeSemesterId, scopedStudentIds, activeStudents, scopedStudents.length, today, campusFilter]);
 
   if (isParent) {
-    const myChild = data.students[0];
-    if (!myChild) {
-      return (
-        <div className="space-y-6">
-          <PageHeader
-            title="Portal Orang Tua"
-            subtitle="Akun Anda belum terhubung ke profil peserta didik. Silakan hubungi administrator sekolah."
-          />
-        </div>
-      );
-    }
-    const childRep = data.semesterReports.find(
-      (r) => r.studentId === myChild.id && r.semesterId === activeSemesterId
+    return (
+      <ParentHomeView
+        data={data}
+        activeSemesterId={activeSemesterId}
+        onRefresh={onRefresh}
+        onOpenReport={(id) => onNavigate('raport', id)}
+        onOpenSpp={(id) => onNavigate('spp', id)}
+      />
     );
-    const childObs = data.observations.filter((o) => o.studentId === myChild.id);
-    const childPort = data.portfolios.filter((p) => p.studentId === myChild.id);
-    const today = getLocalToday();
-    const mergedAtt = getMergedAttendanceRecords(data);
-    const todayAtt = mergedAtt.find((r) => r.studentId === myChild.id && r.date === today);
-    const attSummary = getStudentAttendanceSummary(mergedAtt, myChild.id, activeSemesterId);
+  }
+
+  if (isBendahara) {
+    const spp = data.sppSummary;
+    const invoices = data.sppInvoices ?? [];
     return (
       <div className="space-y-6 fade-in">
-        <section className="relative overflow-hidden rounded-2xl bg-[#123D30] text-white border border-[#123D30] shadow-[0_18px_40px_-24px_rgba(11,41,32,0.5)]">
-          {!heroImgFailed && (
-            <img
-              src={NUSANTARA_IMAGES.campusHero}
-              alt="Paviliun pendidikan Haisya Pre School"
-              referrerPolicy="no-referrer"
-              onError={() => setHeroImgFailed(true)}
-              className="absolute inset-0 w-full h-full object-cover opacity-35"
-            />
-          )}
-          <div className="relative z-10 bg-gradient-to-r from-[#0B2920]/94 via-[#123D30]/86 to-[#123D30]/65 p-5 sm:p-9 flex flex-col sm:flex-row sm:items-center justify-between gap-5 sm:gap-6">
-            <div>
-              <div className="text-xs text-[#DFCFA8] font-medium">
-                {data.school.name} · {activeSem?.name ?? ''} · Kepala Sekolah: {data.school.principalName || DEFAULT_PRINCIPAL_NAME}
-              </div>
-              <h1 className="mt-2 font-display text-2xl sm:text-3xl font-semibold text-white">
-                Assalamu&apos;alaikum, Wali {myChild.nickname}
-              </h1>
-              <p className="mt-1.5 text-sm text-[#D6E3DB]">
-                Ringkasan perkembangan ananda {myChild.fullName}. {BRAND_TAGLINE}
-              </p>
-            </div>
-            <Button variant="gold" onClick={() => onNavigate('parent-portal', myChild.id)}>
-              <span>Buka Parent Portal</span>
-              <ArrowRight className="w-4 h-4" />
+        <PageHeader
+          title="Beranda Bendahara"
+          subtitle="Pantau tagihan SPP, verifikasi bukti transfer masuk, dan rekap tunggakan kedua kampus. Akses dibatasi khusus modul keuangan."
+          actions={
+            <Button onClick={() => onNavigate('spp')}>
+              <Wallet className="w-4 h-4" />
+              <span>Buka Keuangan &amp; SPP</span>
             </Button>
-          </div>
-        </section>
+          }
+        />
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
-          <MetricBlock
-            label="Kehadiran Hari Ini"
-            value={todayAtt ? ATTENDANCE_STATUS_META[todayAtt.status].label : 'Belum Diabsen'}
-            meta={attSummary.totalDays > 0 ? `Semester ini: ${attSummary.percentage}% hadir` : undefined}
-          />
-          <MetricBlock
-            label="Status Raport Semester"
-            value={childRep ? WORKFLOW_LABELS[childRep.status] : 'Belum Diterbitkan'}
-          />
-          <MetricBlock label="Catatan Observasi Harian" value={childObs.length} />
-          <MetricBlock label="Dokumentasi Portofolio" value={childPort.length} />
-        </div>
-        {childRep?.narrative && (
-          <div className="card-surface p-7">
-            <h2 className="font-display text-lg font-semibold text-[#123D30]">
-              Narasi Perkembangan Guru
-            </h2>
-            <p className="mt-3 text-sm leading-relaxed text-[#1E2B25] max-w-3xl">
-              {childRep.narrative}
-            </p>
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-5">
+          <div className="card-elevate rounded-xl">
+            <MetricBlock
+              label="Menunggu Verifikasi"
+              value={spp?.tableReady ? spp.pendingVerificationCount : '—'}
+              meta="Bukti transfer masuk"
+            />
           </div>
-        )}
-        <FivePillarsStrip />
+          <div className="card-elevate rounded-xl">
+            <MetricBlock
+              label="Total Tunggakan"
+              value={spp?.tableReady ? formatRupiah(spp.totalArrearsAmount) : '—'}
+              meta={spp?.tableReady ? `${spp.overdueCount} lewat jatuh tempo` : 'Belum aktif'}
+            />
+          </div>
+          <div className="card-elevate rounded-xl">
+            <MetricBlock
+              label="Sudah Lunas"
+              value={spp?.tableReady ? formatRupiah(spp.totalPaidAmount) : '—'}
+              meta={spp?.tableReady ? `${spp.paidCount} tagihan terverifikasi` : 'Belum aktif'}
+            />
+          </div>
+          <div className="card-elevate rounded-xl">
+            <MetricBlock
+              label="Total Tagihan"
+              value={spp?.tableReady ? formatRupiah(spp.totalBilledAmount) : '—'}
+              meta="Semua periode aktif"
+            />
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+          {CAMPUS_OPTIONS.map((c) => {
+            const rows = invoices.filter(
+              (i) => i.campus === c.value && i.status !== 'DIBATALKAN'
+            );
+            const arrears = rows
+              .filter((i) => i.status !== 'LUNAS')
+              .reduce((acc, i) => acc + i.amount, 0);
+            const paid = rows
+              .filter((i) => i.status === 'LUNAS')
+              .reduce((acc, i) => acc + i.amount, 0);
+            const overdue = rows.filter((i) => isInvoiceOverdue(i, today)).length;
+            return (
+              <div key={c.value} className="card-surface p-5 space-y-2">
+                <div className="text-xs font-medium text-[#0A6275]">{c.shortLabel}</div>
+                <div className="font-display text-lg font-semibold text-[#123D30]">
+                  {c.label}
+                </div>
+                <div className="grid grid-cols-2 gap-3 pt-3 border-t border-[#ECE5D4] text-sm">
+                  <div>
+                    <div className="text-[11px] text-[#647068]">Tunggakan</div>
+                    <strong className="text-[#991B1B]">{formatRupiah(arrears)}</strong>
+                    <div className="text-[11px] text-[#647068]">{overdue} terlambat</div>
+                  </div>
+                  <div>
+                    <div className="text-[11px] text-[#647068]">Terbayar</div>
+                    <strong className="text-[#166534]">{formatRupiah(paid)}</strong>
+                  </div>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    );
+  }
+
+  if (isAdminSpmb) {
+    const spmb = data.spmbSummary;
+    return (
+      <div className="space-y-6 fade-in">
+        <PageHeader
+          title="Beranda Admin SPMB"
+          subtitle="Pantau pendaftar murid baru dari kedua kampus. Akses dibatasi khusus untuk pengelolaan pendaftaran SPMB."
+          actions={
+            <Button onClick={() => onNavigate('spmb')}>
+              <UserPlus className="w-4 h-4" />
+              <span>Buka Daftar Pendaftar</span>
+            </Button>
+          }
+        />
+
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-5">
+          <div className="card-elevate rounded-xl">
+            <MetricBlock
+              label="Pendaftar Baru"
+              value={spmb?.tableReady ? spmb.newCount : '—'}
+              meta="Menunggu verifikasi"
+            />
+          </div>
+          <div className="card-elevate rounded-xl">
+            <MetricBlock
+              label="Total Pendaftar"
+              value={spmb?.tableReady ? spmb.totalCount : '—'}
+              meta="Semua status"
+            />
+          </div>
+          <div className="card-elevate rounded-xl">
+            <MetricBlock
+              label="Tahap Observasi"
+              value={spmb?.tableReady ? spmb.observationCount : '—'}
+              meta="Terjadwal observasi"
+            />
+          </div>
+          <div className="card-elevate rounded-xl">
+            <MetricBlock
+              label="Diterima / Murid"
+              value={spmb?.tableReady ? spmb.acceptedCount : '—'}
+              meta="Siap daftar ulang"
+            />
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+          {CAMPUS_OPTIONS.map((c) => {
+            const info = spmb?.byCampus[c.value] ?? { newCount: 0, totalCount: 0 };
+            return (
+              <div key={c.value} className="card-surface p-5 space-y-2">
+                <div className="text-xs font-medium text-[#0A6275]">{c.shortLabel}</div>
+                <div className="font-display text-lg font-semibold text-[#123D30]">
+                  {c.label}
+                </div>
+                <div className="flex items-center justify-between pt-3 border-t border-[#ECE5D4] text-sm">
+                  <span className="text-[#4B5850]">
+                    Baru: <strong className="text-[#123D30]">{info.newCount}</strong>
+                  </span>
+                  <span className="text-[#4B5850]">
+                    Total: <strong className="text-[#123D30]">{info.totalCount}</strong>
+                  </span>
+                </div>
+              </div>
+            );
+          })}
+        </div>
       </div>
     );
   }
 
   return (
-    <div className="space-y-7 fade-in">
-      {/* Editorial Hero Banner — Modern Islamic Nusantara Pavilion */}
+    <div className="space-y-6 fade-in">
+      {/* Compact Hero Banner */}
       <section className="relative overflow-hidden bg-[#123D30] text-white rounded-2xl border border-[#123D30] shadow-[0_20px_44px_-24px_rgba(11,41,32,0.52)]">
         {!heroImgFailed && (
           <img
@@ -215,65 +384,62 @@ export function DashboardView({
         <div className="absolute inset-0 bg-gradient-to-r from-[#0B2920]/96 via-[#123D30]/88 to-[#123D30]/62" />
         <div className="absolute inset-0 bg-nusantara-dark opacity-50" />
 
-        <div className="relative z-10 p-5 sm:p-9">
-          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-7">
-            <div className="flex items-start gap-5 min-w-0">
+        <div className="relative z-10 p-5 sm:p-8">
+          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-6">
+            <div className="flex items-start gap-4 min-w-0">
               <div className="hidden sm:flex bg-white rounded-2xl p-2 shrink-0 shadow-sm border border-[#C5A568]/40">
                 <SafeLogo
                   src={data.school.logoUrl}
                   alt={data.school.name}
-                  className="w-16 h-16 object-contain"
+                  className="w-14 h-14 object-contain"
                 />
               </div>
               <div className="min-w-0">
                 <div className="text-xs text-[#DFCFA8] font-medium tracking-wide">
-                  {BRAND_POSITIONING} · {activeSem?.name ?? 'Semester Aktif'} · TA {activeYear?.name ?? '2025/2026'}
+                  {BRAND_POSITIONING} · {activeSem?.name ?? 'Semester Aktif'} · TA{' '}
+                  {activeYear?.name ?? '2025/2026'}
                 </div>
-                <div className="mt-1 text-xs text-[#CBD8D0]">
+                <h1 className="mt-1 font-display text-2xl sm:text-[32px] font-semibold leading-tight text-white">
+                  {data.school.name}
+                </h1>
+                <p className="mt-1 font-display italic text-sm text-[#E6D4AA]">
+                  &ldquo;{BRAND_STATEMENT}&rdquo;
+                </p>
+                <div className="mt-1.5 text-xs text-[#CBD8D0]">
                   Kepala Sekolah:{' '}
                   <span className="font-semibold text-white">
                     {data.school.principalName || DEFAULT_PRINCIPAL_NAME}
                   </span>
                 </div>
-                <h1 className="mt-1.5 font-display text-2xl sm:text-[34px] font-semibold leading-tight text-white">
-                  {data.school.name}
-                </h1>
-                <p className="mt-1.5 font-display italic text-sm sm:text-[15px] text-[#E6D4AA]">
-                  &ldquo;{BRAND_STATEMENT}&rdquo;
-                </p>
-                <p className="mt-2 text-xs sm:text-sm text-[#D6E3DB] max-w-2xl leading-relaxed">
-                  Pantau progres {data.indicators.length} indikator perkembangan peserta didik, kelola observasi harian, tinjau capaian Muatan Lokal BTQ, dan terbitkan raport semester siap cetak A4.
-                </p>
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
               <Button
                 variant="secondary"
-                onClick={() => onNavigate('attendance')}
+                onClick={() => onNavigate('presensi')}
                 className="bg-white/10 text-white border-white/25 hover:bg-white/20"
               >
                 <CalendarCheck2 className="w-4 h-4" />
-                <span>Absensi Kelas</span>
+                <span>Presensi</span>
               </Button>
               <Button
                 variant="secondary"
-                onClick={() => onNavigate('daily')}
+                onClick={() => onNavigate('pembelajaran')}
                 className="bg-white/10 text-white border-white/25 hover:bg-white/20"
               >
                 <ClipboardCheck className="w-4 h-4" />
-                <span>Observasi Baru</span>
+                <span>Pembelajaran</span>
               </Button>
-              <Button variant="gold" onClick={() => onNavigate('semester')}>
+              <Button variant="gold" onClick={() => onNavigate('raport')}>
                 <FileText className="w-4 h-4" />
-                <span>Raport Semester</span>
+                <span>Raport</span>
               </Button>
             </div>
           </div>
 
-          {/* Completion hairline bar inside hero */}
-          <div className="mt-7 pt-5 border-t border-white/15 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-            <div className="flex items-center gap-4 flex-1 max-w-md">
+          <div className="mt-6 pt-4 border-t border-white/15 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-center gap-3 flex-1 max-w-md">
               <span className="text-xs text-[#CBD8D0] whitespace-nowrap">
                 Kelengkapan narasi raport
               </span>
@@ -288,7 +454,7 @@ export function DashboardView({
               </span>
             </div>
             <div className="text-xs text-[#CBD8D0]">
-              {stats.narrativeCount} dari {data.students.length} siswa telah memiliki narasi guru
+              {stats.narrativeCount} dari {scopedStudents.length} murid memiliki narasi guru
             </div>
           </div>
         </div>
@@ -296,39 +462,103 @@ export function DashboardView({
 
       <PreTeachingAttendanceBanner
         data={data}
-        onOpenAttendance={() => onNavigate('attendance')}
+        onOpenAttendance={() => onNavigate('presensi')}
       />
 
-      {/* KPI Strip */}
+      {/* Campus Filter for Beranda */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="text-xs font-medium text-[#5B6860]">
+          Ringkasan harian ({formatDateId(today)})
+        </div>
+        <div className="flex flex-wrap gap-1.5">
+          {(
+            [
+              ['ALL', 'Semua Kampus'],
+              ['PUSAT', 'Kampus Pusat'],
+              ['CABANG_DUTA_BINTARO', 'Duta Bintaro'],
+            ] as const
+          ).map(([code, label]) => (
+            <button
+              key={code}
+              type="button"
+              onClick={() => setCampusFilter(code)}
+              className={`px-3 py-1.5 rounded-lg text-xs font-medium border cursor-pointer transition-colors ${
+                campusFilter === code
+                  ? 'bg-[#123D30] text-white border-[#123D30]'
+                  : 'bg-white text-[#4B5850] border-[#DFD6C3] hover:bg-[#FAF8F3]'
+              }`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* 4 Core Beranda KPI Cards */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-5">
-        <div className="card-elevate rounded-xl">
+        <button
+          type="button"
+          onClick={() => onNavigate('presensi')}
+          className="card-elevate rounded-xl text-left cursor-pointer"
+        >
           <MetricBlock
-            label="Peserta Didik Aktif"
-            value={data.students.filter((s) => s.status === 'AKTIF').length}
-            meta={`${data.classes.length} rombongan kelas`}
+            label="Hadir Hari Ini"
+            value={stats.hadirToday}
+            meta={
+              stats.recordedAttToday > 0
+                ? `${stats.recordedAttToday} tercatat dari ${activeStudents.length} murid`
+                : `Dari ${activeStudents.length} murid aktif`
+            }
           />
-        </div>
-        <div className="card-elevate rounded-xl">
+        </button>
+
+        <button
+          type="button"
+          onClick={() => onNavigate('daily')}
+          className="card-elevate rounded-xl text-left cursor-pointer"
+        >
           <MetricBlock
-            label="Master Indikator"
-            value={data.indicators.length}
-            meta={`${data.domains.length} domain asli (A–H)`}
+            label="Laporan Belum Diisi"
+            value={stats.missingDailyReports}
+            meta={`${stats.reportedTodayCount} murid sudah terisi hari ini`}
           />
-        </div>
-        <div className="card-elevate rounded-xl">
+        </button>
+
+        <button
+          type="button"
+          onClick={() => onNavigate('raport')}
+          className="card-elevate rounded-xl text-left cursor-pointer"
+        >
           <MetricBlock
-            label="Menunggu Pengesahan"
+            label="Raport Menunggu Pengesahan"
             value={stats.pendingApproval}
-            meta={`${stats.publishedCount} raport diterbitkan`}
+            meta={`${stats.publishedCount} raport sudah diterbitkan`}
           />
-        </div>
-        <div className="card-elevate rounded-xl">
+        </button>
+
+        <button
+          type="button"
+          onClick={() => (canSeeSpmb ? onNavigate('spmb') : undefined)}
+          className={`card-elevate rounded-xl text-left ${canSeeSpmb ? 'cursor-pointer' : 'cursor-default'}`}
+        >
           <MetricBlock
-            label="Observasi & Portofolio"
-            value={data.observations.length + data.portfolios.length}
-            meta={`${data.observations.length} observasi · ${data.portfolios.length} foto`}
+            label="Pendaftar Baru"
+            value={
+              canSeeSpmb
+                ? data.spmbSummary?.tableReady
+                  ? stats.newApplicants ?? 0
+                  : '—'
+                : '—'
+            }
+            meta={
+              canSeeSpmb
+                ? data.spmbSummary?.tableReady
+                  ? 'Menunggu verifikasi SPMB'
+                  : 'Migrasi 004 belum aktif'
+                : 'Khusus Admin SPMB / Kepsek'
+            }
           />
-        </div>
+        </button>
       </div>
 
       {/* Main Charts Row */}
@@ -453,7 +683,7 @@ export function DashboardView({
             </div>
             <button
               type="button"
-              onClick={() => onNavigate('semester')}
+              onClick={() => onNavigate('raport')}
               className="text-xs font-semibold text-[#267451] hover:underline whitespace-nowrap shrink-0 cursor-pointer"
             >
               Lihat semua
@@ -464,14 +694,14 @@ export function DashboardView({
               <thead>
                 <tr className="bg-[#F6F1E5] text-left text-[11px] font-medium text-[#647068] border-b border-[#ECE5D4]">
                   <th className="px-4 sm:px-6 py-3">Peserta Didik</th>
-                  <th className="px-4 py-3">Kelas</th>
+                  <th className="px-4 py-3">Kelas &amp; Kampus</th>
                   <th className="px-4 py-3">Narasi</th>
                   <th className="px-4 py-3">Status</th>
                   <th className="px-4 sm:px-6 py-3 text-right">Aksi</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#F0EADF]">
-                {data.students.slice(0, 7).map((stu) => {
+                {scopedStudents.slice(0, 7).map((stu) => {
                   const cls = data.classes.find((c) => c.id === stu.classId);
                   const rep = data.semesterReports.find(
                     (r) => r.studentId === stu.id && r.semesterId === activeSemesterId
@@ -482,7 +712,10 @@ export function DashboardView({
                         {stu.fullName}
                       </td>
                       <td className="px-4 py-3 text-xs text-[#647068] whitespace-nowrap">
-                        {cls?.name ?? '—'}
+                        <div>{cls?.name ?? '—'}</div>
+                        <div className="text-[10px] text-[#0A6275] font-medium">
+                          {getCampusShortLabel(stu.campus)}
+                        </div>
                       </td>
                       <td className="px-4 py-3 text-xs text-[#45534B] whitespace-nowrap">
                         {rep?.narrative ? 'Terisi' : 'Belum diisi'}
@@ -493,7 +726,7 @@ export function DashboardView({
                       <td className="px-4 sm:px-6 py-3 text-right">
                         <button
                           type="button"
-                          onClick={() => onNavigate('semester', stu.id)}
+                          onClick={() => onNavigate('raport', stu.id)}
                           className="text-xs font-semibold text-[#123D30] hover:underline whitespace-nowrap cursor-pointer"
                         >
                           Buka
@@ -513,16 +746,24 @@ export function DashboardView({
               Ringkasan Kelas &amp; Validasi Data
             </h2>
             <p className="text-xs text-[#647068] mt-0.5">
-              Status rombongan belajar dan integritas skala penilaian asli
+              Status rombongan belajar per kampus dan integritas skala penilaian
             </p>
             <div className="mt-5 space-y-3 text-sm">
-              {data.classes.map((cls) => {
+              {scopedClasses.map((cls) => {
                 const count = data.students.filter((s) => s.classId === cls.id).length;
                 return (
-                  <div key={cls.id} className="flex items-center justify-between py-2 border-b border-[#F0EADF]">
-                    <span className="text-[#1E2B25] font-medium text-xs">{cls.name}</span>
-                    <span className="font-mono text-xs font-semibold text-[#123D30] tabular-nums">
-                      {count} siswa
+                  <div
+                    key={cls.id}
+                    className="flex items-center justify-between py-2 border-b border-[#F0EADF]"
+                  >
+                    <div className="min-w-0">
+                      <div className="text-[#1E2B25] font-medium text-xs truncate">{cls.name}</div>
+                      <div className="text-[10px] text-[#0A6275]">
+                        {getCampusShortLabel(cls.campus)}
+                      </div>
+                    </div>
+                    <span className="font-mono text-xs font-semibold text-[#123D30] tabular-nums shrink-0">
+                      {count} murid
                     </span>
                   </div>
                 );
@@ -550,14 +791,13 @@ export function DashboardView({
               <FileSpreadsheet className="w-3.5 h-3.5" />
               <span>Excel ALL/AUTO</span>
             </Button>
-            <Button variant="secondary" size="sm" onClick={() => onNavigate('settings')}>
-              Koneksi Supabase
+            <Button variant="secondary" size="sm" onClick={() => onNavigate('pengaturan')}>
+              Pengaturan
             </Button>
           </div>
         </div>
       </div>
 
-      {/* 5 Pillars of Islamic Education Philosophy — Modern Islamic Nusantara */}
       <FivePillarsStrip />
     </div>
   );

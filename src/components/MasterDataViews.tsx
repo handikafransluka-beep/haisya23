@@ -10,8 +10,8 @@ import {
   RefreshCw,
 } from 'lucide-react';
 import { apiRequest, fileToBase64, type WorkspaceData } from '../lib/api';
-import { WORKFLOW_LABELS } from '../lib/constants';
-import type { ClassRoom, Indicator, Student, Teacher } from '../types';
+import { CAMPUS_OPTIONS, WORKFLOW_LABELS, getCampusShortLabel } from '../lib/constants';
+import type { CampusCode, ClassRoom, Indicator, Student, Teacher } from '../types';
 import { AssessmentOptionCards } from './AssessmentOptionCards';
 import {
   Banner,
@@ -42,6 +42,7 @@ export function StudentsView({
   onOpenStudentReport,
 }: CommonProps) {
   const [search, setSearch] = useState('');
+  const [campusFilter, setCampusFilter] = useState<'ALL' | CampusCode>('ALL');
   const [classFilter, setClassFilter] = useState('ALL');
   const [sortBy, setSortBy] = useState<'name' | 'order'>('order');
   const [page, setPage] = useState(1);
@@ -67,6 +68,7 @@ export function StudentsView({
     parentPhone: '',
     address: '',
     classId: data.classes[0]?.id ?? '',
+    campus: (data.classes[0]?.campus ?? 'PUSAT') as CampusCode,
     status: 'AKTIF' as Student['status'],
     specialNote: '',
     photoDataUrl: '',
@@ -84,9 +86,20 @@ export function StudentsView({
     [data.students, classIdSet]
   );
 
+  const campusClasses = useMemo(
+    () =>
+      campusFilter === 'ALL'
+        ? data.classes
+        : data.classes.filter((c) => c.campus === campusFilter),
+    [data.classes, campusFilter]
+  );
+
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     const list = data.students.filter((s) => {
+      if (campusFilter !== 'ALL' && (s.campus ?? 'PUSAT') !== campusFilter) {
+        return false;
+      }
       if (classFilter === 'UNASSIGNED') {
         if (s.classId && classIdSet.has(s.classId)) return false;
       } else if (classFilter !== 'ALL' && s.classId !== classFilter) {
@@ -104,7 +117,7 @@ export function StudentsView({
         ? a.fullName.localeCompare(b.fullName)
         : a.classId.localeCompare(b.classId) || a.classOrderNo - b.classOrderNo
     );
-  }, [data.students, classIdSet, search, classFilter, sortBy]);
+  }, [data.students, classIdSet, search, campusFilter, classFilter, sortBy]);
 
   const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
   const safePage = Math.min(page, totalPages);
@@ -142,6 +155,7 @@ export function StudentsView({
       parentPhone: '',
       address: '',
       classId: data.classes[0]?.id ?? '',
+      campus: (data.classes[0]?.campus ?? 'PUSAT') as CampusCode,
       status: 'AKTIF',
       specialNote: '',
       photoDataUrl: '',
@@ -162,6 +176,7 @@ export function StudentsView({
       parentPhone: stu.parentPhone,
       address: stu.address,
       classId: stu.classId,
+      campus: (stu.campus ?? 'PUSAT') as CampusCode,
       status: stu.status,
       specialNote: stu.specialNote,
       photoDataUrl: '',
@@ -288,6 +303,22 @@ export function StudentsView({
         </div>
         <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2">
           <select
+            value={campusFilter}
+            onChange={(e) => {
+              setCampusFilter(e.target.value as 'ALL' | CampusCode);
+              setClassFilter('ALL');
+              setPage(1);
+            }}
+            className={`${selectCls} min-w-0 sm:w-auto sm:min-w-[150px]`}
+          >
+            <option value="ALL">Semua Kampus</option>
+            {CAMPUS_OPTIONS.map((c) => (
+              <option key={c.value} value={c.value}>
+                {c.shortLabel}
+              </option>
+            ))}
+          </select>
+          <select
             value={classFilter}
             onChange={(e) => {
               setClassFilter(e.target.value);
@@ -296,9 +327,9 @@ export function StudentsView({
             className={`${selectCls} min-w-0 sm:w-auto sm:min-w-[170px]`}
           >
             <option value="ALL">Semua Kelas</option>
-            {data.classes.map((c) => (
+            {campusClasses.map((c) => (
               <option key={c.id} value={c.id}>
-                {c.name}
+                {c.name} ({getCampusShortLabel(c.campus)})
               </option>
             ))}
             {unassignedCount > 0 && (
@@ -308,7 +339,7 @@ export function StudentsView({
           <select
             value={sortBy}
             onChange={(e) => setSortBy(e.target.value as 'name' | 'order')}
-            className={`${selectCls} min-w-0 sm:w-auto`}
+            className={`${selectCls} col-span-2 sm:col-span-1 min-w-0 sm:w-auto`}
           >
             <option value="order">Urut Nomor Kelas</option>
             <option value="name">Urut Nama (A–Z)</option>
@@ -389,9 +420,9 @@ export function StudentsView({
                 </div>
                 <div className="grid grid-cols-2 gap-2 pt-2.5 border-t border-[#F2EBDC] text-xs">
                   <div>
-                    <div className="text-[10px] text-[#7A8780]">Kelas</div>
+                    <div className="text-[10px] text-[#7A8780]">Kelas &amp; Kampus</div>
                     <div className="font-medium text-[#35443C] truncate">
-                      {cls?.name ?? 'Belum ditetapkan'}
+                      {cls?.name ?? 'Belum ditetapkan'} · {getCampusShortLabel(stu.campus)}
                     </div>
                   </div>
                   <div>
@@ -502,7 +533,10 @@ export function StudentsView({
                         </div>
                       </td>
                       <td className="px-4 py-3 text-xs text-[#5B6860] whitespace-nowrap">
-                        {cls?.name ?? '—'}
+                        <div>{cls?.name ?? '—'}</div>
+                        <div className="text-[10px] text-[#0A6275] font-medium">
+                          {getCampusShortLabel(stu.campus)}
+                        </div>
                       </td>
                       <td className="px-4 py-3 text-xs text-[#B45309]">
                         {stu.specialNote || <span className="text-[#9BA59F]">—</span>}
@@ -614,11 +648,34 @@ export function StudentsView({
                 required
                 className={selectCls}
                 value={form.classId}
-                onChange={(e) => setForm({ ...form, classId: e.target.value })}
+                onChange={(e) => {
+                  const chosen = data.classes.find((c) => c.id === e.target.value);
+                  setForm({
+                    ...form,
+                    classId: e.target.value,
+                    campus: chosen?.campus ?? form.campus,
+                  });
+                }}
               >
                 {data.classes.map((c) => (
                   <option key={c.id} value={c.id}>
-                    {c.name}
+                    {c.name} ({getCampusShortLabel(c.campus)})
+                  </option>
+                ))}
+              </select>
+            </Field>
+            <Field label="Kampus" required>
+              <select
+                required
+                className={selectCls}
+                value={form.campus}
+                onChange={(e) =>
+                  setForm({ ...form, campus: e.target.value as CampusCode })
+                }
+              >
+                {CAMPUS_OPTIONS.map((c) => (
+                  <option key={c.value} value={c.value}>
+                    {c.shortLabel}
                   </option>
                 ))}
               </select>
@@ -867,12 +924,14 @@ export function StudentsView({
    2. CLASSES VIEW
    ======================================================================== */
 export function ClassesView({ data, onRefresh }: CommonProps) {
+  const [campusFilter, setCampusFilter] = useState<'ALL' | CampusCode>('ALL');
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<ClassRoom | null>(null);
   const [banner, setBanner] = useState<{ type: 'error' | 'success'; msg: string } | null>(null);
   const [form, setForm] = useState({
     name: '',
     phase: 'Fondasi',
+    campus: 'PUSAT' as CampusCode,
     academicYearId: data.academicYears[0]?.id ?? '',
     homeroomTeacherId: '',
     ageGroup: '',
@@ -880,6 +939,13 @@ export function ClassesView({ data, onRefresh }: CommonProps) {
   });
 
   const canEdit = data.activeRole === 'SUPER_ADMIN' || data.activeRole === 'KEPALA_SEKOLAH';
+  const filteredClasses = useMemo(
+    () =>
+      campusFilter === 'ALL'
+        ? data.classes
+        : data.classes.filter((c) => (c.campus ?? 'PUSAT') === campusFilter),
+    [data.classes, campusFilter]
+  );
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -921,6 +987,7 @@ export function ClassesView({ data, onRefresh }: CommonProps) {
                 setForm({
                   name: '',
                   phase: 'Fondasi',
+                  campus: campusFilter === 'ALL' ? 'PUSAT' : campusFilter,
                   academicYearId: data.academicYears[0]?.id ?? '',
                   homeroomTeacherId: '',
                   ageGroup: '4–5 Tahun',
@@ -940,8 +1007,31 @@ export function ClassesView({ data, onRefresh }: CommonProps) {
         <Banner type={banner.type} message={banner.msg} onDismiss={() => setBanner(null)} />
       )}
 
+      <div className="flex flex-wrap items-center gap-2">
+        {(
+          [
+            ['ALL', 'Semua Kampus'],
+            ['PUSAT', 'Kampus Pusat'],
+            ['CABANG_DUTA_BINTARO', 'Duta Bintaro'],
+          ] as const
+        ).map(([code, label]) => (
+          <button
+            key={code}
+            type="button"
+            onClick={() => setCampusFilter(code)}
+            className={`px-3 py-1.5 rounded-lg text-xs font-medium border cursor-pointer ${
+              campusFilter === code
+                ? 'bg-[#123D30] text-white border-[#123D30]'
+                : 'bg-white text-[#4B5850] border-[#DFD6C3]'
+            }`}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+
       <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-        {data.classes.map((cls) => {
+        {filteredClasses.map((cls) => {
           const count = data.students.filter((s) => s.classId === cls.id).length;
           const teacher = data.teachers.find((t) => t.id === cls.homeroomTeacherId);
           const ay = data.academicYears.find((y) => y.id === cls.academicYearId);
@@ -953,6 +1043,9 @@ export function ClassesView({ data, onRefresh }: CommonProps) {
               <div>
                 <div className="flex items-start justify-between gap-3">
                   <div>
+                    <div className="text-[11px] font-medium text-[#0A6275] mb-0.5">
+                      {getCampusShortLabel(cls.campus)}
+                    </div>
                     <h3 className="font-display text-lg font-semibold text-[#123D30]">
                       {cls.name}
                     </h3>
@@ -968,6 +1061,7 @@ export function ClassesView({ data, onRefresh }: CommonProps) {
                         setForm({
                           name: cls.name,
                           phase: cls.phase,
+                          campus: (cls.campus ?? 'PUSAT') as CampusCode,
                           academicYearId: cls.academicYearId,
                           homeroomTeacherId: cls.homeroomTeacherId ?? '',
                           ageGroup: cls.ageGroup,
@@ -1015,7 +1109,21 @@ export function ClassesView({ data, onRefresh }: CommonProps) {
               onChange={(e) => setForm({ ...form, name: e.target.value })}
             />
           </Field>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <Field label="Kampus" required>
+              <select
+                required
+                className={selectCls}
+                value={form.campus}
+                onChange={(e) => setForm({ ...form, campus: e.target.value as CampusCode })}
+              >
+                {CAMPUS_OPTIONS.map((c) => (
+                  <option key={c.value} value={c.value}>
+                    {c.shortLabel}
+                  </option>
+                ))}
+              </select>
+            </Field>
             <Field label="Fase">
               <input
                 className={inputCls}

@@ -5,10 +5,29 @@ export const DEFAULT_PRINCIPAL_NAME = 'Cynthia Dwi P. Amd.';
 export const ROLE_LABELS: Record<UserRole, string> = {
   SUPER_ADMIN: 'Super Admin',
   KEPALA_SEKOLAH: 'Kepala Sekolah',
+  ADMIN_SPMB: 'Admin SPMB',
+  BENDAHARA: 'Bendahara',
   GURU_KELAS: 'Guru Kelas',
   GURU_PENDAMPING: 'Guru Pendamping',
   ORANG_TUA: 'Orang Tua',
 };
+
+export const CAMPUS_OPTIONS = [
+  {
+    value: 'PUSAT' as const,
+    label: 'Kampus Pusat — Sudimara Pinang',
+    shortLabel: 'Kampus Pusat',
+  },
+  {
+    value: 'CABANG_DUTA_BINTARO' as const,
+    label: 'Cabang Duta Bintaro — Kunciran',
+    shortLabel: 'Duta Bintaro',
+  },
+];
+
+export function getCampusShortLabel(campus?: string | null): string {
+  return campus === 'CABANG_DUTA_BINTARO' ? 'Duta Bintaro' : 'Kampus Pusat';
+}
 
 export const WORKFLOW_LABELS: Record<ReportWorkflowStatus, string> = {
   DRAFT: 'Draft',
@@ -20,117 +39,61 @@ export const WORKFLOW_LABELS: Record<ReportWorkflowStatus, string> = {
 
 export const NAV_ITEMS: NavItem[] = [
   {
-    id: 'dashboard',
-    label: 'Dashboard',
-    group: 'Utama',
+    id: 'beranda',
+    label: 'Beranda',
+    roles: [
+      'SUPER_ADMIN',
+      'KEPALA_SEKOLAH',
+      'ADMIN_SPMB',
+      'BENDAHARA',
+      'GURU_KELAS',
+      'GURU_PENDAMPING',
+      'ORANG_TUA',
+    ],
+  },
+  {
+    id: 'spmb',
+    label: 'SPMB',
+    roles: ['SUPER_ADMIN', 'KEPALA_SEKOLAH', 'ADMIN_SPMB'],
+  },
+  {
+    id: 'murid-kelas',
+    label: 'Murid dan Kelas',
+    roles: ['SUPER_ADMIN', 'KEPALA_SEKOLAH', 'GURU_KELAS', 'GURU_PENDAMPING'],
+  },
+  {
+    id: 'presensi',
+    label: 'Presensi',
+    roles: ['SUPER_ADMIN', 'KEPALA_SEKOLAH', 'GURU_KELAS', 'GURU_PENDAMPING'],
+  },
+  {
+    id: 'pembelajaran',
+    label: 'Pembelajaran',
+    roles: ['SUPER_ADMIN', 'KEPALA_SEKOLAH', 'GURU_KELAS', 'GURU_PENDAMPING'],
+  },
+  {
+    id: 'hafalan-adab',
+    label: 'Hafalan dan Adab',
     roles: ['SUPER_ADMIN', 'KEPALA_SEKOLAH', 'GURU_KELAS', 'GURU_PENDAMPING', 'ORANG_TUA'],
   },
   {
-    id: 'students',
-    label: 'Data Peserta Didik',
-    group: 'Master Data',
-    roles: ['SUPER_ADMIN', 'KEPALA_SEKOLAH', 'GURU_KELAS', 'GURU_PENDAMPING'],
-  },
-  {
-    id: 'classes',
-    label: 'Data Kelas',
-    group: 'Master Data',
-    roles: ['SUPER_ADMIN', 'KEPALA_SEKOLAH', 'GURU_KELAS'],
-  },
-  {
-    id: 'teachers',
-    label: 'Data Guru',
-    group: 'Master Data',
-    roles: ['SUPER_ADMIN', 'KEPALA_SEKOLAH'],
-  },
-  {
-    id: 'curriculum',
-    label: 'Master Kurikulum',
-    group: 'Master Data',
-    roles: ['SUPER_ADMIN', 'KEPALA_SEKOLAH', 'GURU_KELAS'],
-  },
-  {
-    id: 'indicators',
-    label: 'Master Indikator',
-    group: 'Master Data',
-    roles: ['SUPER_ADMIN', 'KEPALA_SEKOLAH', 'GURU_KELAS'],
-  },
-  {
-    id: 'attendance',
-    label: 'Absensi Harian',
-    group: 'Penilaian & Laporan',
-    roles: ['SUPER_ADMIN', 'KEPALA_SEKOLAH', 'GURU_KELAS', 'GURU_PENDAMPING'],
-  },
-  {
-    id: 'daily',
-    label: 'Observasi Harian',
-    group: 'Penilaian & Laporan',
-    roles: ['SUPER_ADMIN', 'KEPALA_SEKOLAH', 'GURU_KELAS', 'GURU_PENDAMPING'],
-  },
-  {
-    id: 'weekly',
-    label: 'Laporan Mingguan',
-    group: 'Penilaian & Laporan',
-    roles: ['SUPER_ADMIN', 'KEPALA_SEKOLAH', 'GURU_KELAS', 'GURU_PENDAMPING'],
-  },
-  {
-    id: 'monthly',
-    label: 'Evaluasi Bulanan',
-    group: 'Penilaian & Laporan',
-    roles: ['SUPER_ADMIN', 'KEPALA_SEKOLAH', 'GURU_KELAS'],
-  },
-  {
-    id: 'semester',
-    label: 'Raport Semester',
-    group: 'Penilaian & Laporan',
+    id: 'raport',
+    label: 'Raport',
     roles: ['SUPER_ADMIN', 'KEPALA_SEKOLAH', 'GURU_KELAS', 'ORANG_TUA'],
   },
   {
-    id: 'portfolio',
-    label: 'Learning Portfolio',
-    group: 'Tumbuh Kembang',
+    id: 'spp',
+    label: 'Keuangan & SPP',
+    roles: ['SUPER_ADMIN', 'KEPALA_SEKOLAH', 'BENDAHARA', 'ORANG_TUA'],
+  },
+  {
+    id: 'komunikasi',
+    label: 'Komunikasi',
     roles: ['SUPER_ADMIN', 'KEPALA_SEKOLAH', 'GURU_KELAS', 'GURU_PENDAMPING', 'ORANG_TUA'],
   },
   {
-    id: 'timeline',
-    label: 'Development Timeline',
-    group: 'Tumbuh Kembang',
-    roles: ['SUPER_ADMIN', 'KEPALA_SEKOLAH', 'GURU_KELAS', 'ORANG_TUA'],
-  },
-  {
-    id: 'idp',
-    label: 'Individual Development Plan',
-    group: 'Tumbuh Kembang',
-    roles: ['SUPER_ADMIN', 'KEPALA_SEKOLAH', 'GURU_KELAS'],
-  },
-  {
-    id: 'parent-portal',
-    label: 'Parent Portal',
-    group: 'Tumbuh Kembang',
-    roles: ['SUPER_ADMIN', 'KEPALA_SEKOLAH', 'GURU_KELAS', 'ORANG_TUA'],
-  },
-  {
-    id: 'analytics',
-    label: 'School Analytics',
-    group: 'Sistem',
-    roles: ['SUPER_ADMIN', 'KEPALA_SEKOLAH'],
-  },
-  {
-    id: 'excel',
-    label: 'Import & Export Excel',
-    group: 'Sistem',
-    roles: ['SUPER_ADMIN', 'KEPALA_SEKOLAH', 'GURU_KELAS'],
-  },
-  {
-    id: 'users',
-    label: 'User Management',
-    group: 'Sistem',
-    roles: ['SUPER_ADMIN'],
-  },
-  {
-    id: 'settings',
-    label: 'Pengaturan Sistem',
-    group: 'Sistem',
+    id: 'pengaturan',
+    label: 'Pengaturan',
     roles: ['SUPER_ADMIN', 'KEPALA_SEKOLAH'],
   },
 ];

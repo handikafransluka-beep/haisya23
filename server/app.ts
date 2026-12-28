@@ -58,11 +58,46 @@ import {
   loadFullDatabase,
   mapAttendanceRecord,
   mapAttendanceSession,
+  mapHafalanRecord,
+  mapLeaveRequest,
+  mapLessonPlan,
+  mapMutabaahLog,
+  mapParentMessage,
 } from './supabaseRepo.ts';
+
+import {
+  SPMB_BUCKET,
+  checkSpmbStatusLimit,
+  checkSpmbSubmitLimit,
+  createSpmbSignedUrl,
+  generateRegistrationCode,
+  getDocRefByType,
+  hashIpAddress,
+  mapSpmbRow,
+  maskChildLabel,
+  normalizePhoneNumber,
+  parseAndValidateSpmbDocument,
+  recordSpmbSubmitHit,
+  removeSpmbDocuments,
+  safeTimingEqualText,
+  uploadSpmbDocument,
+} from './spmb.ts';
+
+import {
+  appendSppStatusLog,
+  createSppProofSignedUrl,
+  loadSppDataForWorkspace,
+  makeSppInvoiceNumber,
+  mapSppFeeType,
+  mapSppInvoice,
+  uploadSppProofFile,
+} from './spp.ts';
 
 export const app = express();
 app.disable('x-powered-by');
 app.set('trust proxy', 1);
+// Route-specific body limit only for SPMB registration (up to 3 private docs x 3 MB base64)
+app.use('/api/spmb/register', express.json({ limit: '16mb' }));
 app.use(express.json({ limit: '8mb' }));
 
 // Security headers (no X-Frame-Options because embedded preview runs in an iframe)
@@ -593,6 +628,8 @@ const switchRoleSchema = z.object({
   role: z.enum([
     'SUPER_ADMIN',
     'KEPALA_SEKOLAH',
+    'ADMIN_SPMB',
+    'BENDAHARA',
     'GURU_KELAS',
     'GURU_PENDAMPING',
     'ORANG_TUA',
@@ -699,9 +736,93 @@ app.get('/api/workspace', requireAuth, async (req: AuthedRequest, res) => {
     // Sign private photos and portfolio evidence before sending to client
     await attachSignedUrls(db);
 
+    const canManageSpmb =
+      role === 'SUPER_ADMIN' || role === 'KEPALA_SEKOLAH' || role === 'ADMIN_SPMB';
+    const isAdminSpmb = role === 'ADMIN_SPMB';
+    const isBendahara = role === 'BENDAHARA';
+    const isRestrictedNonAcademic = isAdminSpmb || isBendahara;
+    const allowedClasses = getAccessibleClassIds(db, req.auth!);
+
+    let spmbSummary: {
+      tableReady: boolean;
+      newCount: number;
+      totalCount: number;
+      observationCount: number;
+      acceptedCount: number;
+      byCampus: {
+        PUSAT: { newCount: number; totalCount: number };
+        CABANG_DUTA_BINTARO: { newCount: number; totalCount: number };
+      };
+    } | null = null;
+
+    if (canManageSpmb) {
+      const spmbRes = await admin.from('spmb_registrations').select('status, campus');
+      if (spmbRes.error) {
+        spmbSummary = {
+          tableReady: false,
+          newCount: 0,
+          totalCount: 0,
+          observationCount: 0,
+          acceptedCount: 0,
+          byCampus: {
+            PUSAT: { newCount: 0, totalCount: 0 },
+            CABANG_DUTA_BINTARO: { newCount: 0, totalCount: 0 },
+          },
+        };
+      } else {
+        const rows = (spmbRes.data ?? []) as Array<{ status?: string; campus?: string }>;
+        const pusat = { newCount: 0, totalCount: 0 };
+        const cabang = { newCount: 0, totalCount: 0 };
+        let newCount = 0;
+        let observationCount = 0;
+        let acceptedCount = 0;
+        for (const r of rows) {
+          const st = String(r.status ?? '');
+          const isNew = st === 'MENUNGGU';
+          if (isNew) newCount++;
+          if (st === 'OBSERVASI') observationCount++;
+          if (st === 'DITERIMA' || st === 'SUDAH_JADI_MURID') acceptedCount++;
+          const target = r.campus === 'CABANG_DUTA_BINTARO' ? cabang : pusat;
+          target.totalCount++;
+          if (isNew) target.newCount++;
+        }
+        spmbSummary = {
+          tableReady: true,
+          newCount,
+          totalCount: rows.length,
+          observationCount,
+          acceptedCount,
+          byCampus: { PUSAT: pusat, CABANG_DUTA_BINTARO: cabang },
+        };
+      }
+    }
+
+    // SPP finance data — STRICT:
+    // - SUPER_ADMIN, KEPALA_SEKOLAH, BENDAHARA: full SPP data
+    // - ORANG_TUA: own children only
+    // - GURU_KELAS, GURU_PENDAMPING, ADMIN_SPMB: ZERO financial data
+    const sppData = await loadSppDataForWorkspace(admin, {
+      role,
+      allowedStudentIds: allowedIds,
+    });
+
+    const visibleLessonPlans =
+      isRestrictedNonAcademic || role === 'ORANG_TUA'
+        ? []
+        : (db.lessonPlans ?? []).filter((lp) => {
+            if (allowedClasses === null) return true;
+            return !lp.classId || allowedClasses.has(lp.classId);
+          });
+
     const visibleNotifications = db.notifications.filter((n) => {
       if (role === 'SUPER_ADMIN' || role === 'KEPALA_SEKOLAH') return true;
       if (n.targetUserId && n.targetUserId === req.auth?.userId) return true;
+      if (isAdminSpmb) {
+        return n.targetRole === 'ADMIN_SPMB';
+      }
+      if (isBendahara) {
+        return n.targetRole === 'BENDAHARA';
+      }
       if (role === 'ORANG_TUA') {
         // STRICT: Only own child's notifications OR announcements without studentId
         if (n.studentId) {
@@ -716,47 +837,88 @@ app.get('/api/workspace', requireAuth, async (req: AuthedRequest, res) => {
       return !n.targetRole || n.targetRole === role;
     });
 
+    // BENDAHARA receives ONLY minimal billing roster for students (no special notes / photos / DOB)
+    const visibleStudents = isAdminSpmb
+      ? []
+      : isBendahara
+        ? db.students.map((s) => ({
+            id: s.id,
+            studentNumber: s.studentNumber,
+            classOrderNo: s.classOrderNo,
+            fullName: s.fullName,
+            nickname: s.nickname,
+            birthPlace: '',
+            birthDate: '',
+            gender: '' as const,
+            parentName: s.parentName,
+            parentPhone: s.parentPhone,
+            parentId: s.parentId ?? null,
+            address: '',
+            classId: s.classId,
+            campus: s.campus,
+            status: s.status,
+            specialNote: '',
+            createdAt: s.createdAt,
+            updatedAt: s.updatedAt,
+          }))
+        : allowedIds === null
+          ? db.students
+          : db.students.filter((s) => allowedIds.has(s.id));
+
     res.json({
       meta: db.meta,
       school: db.school,
       academicYears: db.academicYears,
       semesters: db.semesters,
       classes: db.classes,
-      teachers: db.teachers,
-      parents:
-        role === 'ORANG_TUA'
+      teachers: isRestrictedNonAcademic ? [] : db.teachers,
+      parents: isRestrictedNonAcademic
+        ? []
+        : role === 'ORANG_TUA'
           ? db.parents.filter((p) => p.id === req.auth?.parentId)
           : db.parents,
-      students:
-        allowedIds === null
-          ? db.students
-          : db.students.filter((s) => allowedIds.has(s.id)),
-      domains: db.domains,
-      subdomains: db.subdomains,
-      indicators: db.indicators,
-      assessmentScales: db.assessmentScales,
-      baselineAssessments: filterByStudent(db.baselineAssessments),
-      summarySnapshots: filterByStudent(db.summarySnapshots),
-      dailyReports: filterByStudent(db.dailyReports),
-      attendanceSessions: (() => {
-        const allowedClasses = getAccessibleClassIds(db, req.auth!);
-        if (allowedClasses === null) return db.attendanceSessions;
-        return db.attendanceSessions.filter((s) => allowedClasses.has(s.classId));
-      })(),
-      attendanceRecords: filterByStudent(db.attendanceRecords),
+      students: visibleStudents,
+      domains: isRestrictedNonAcademic ? [] : db.domains,
+      subdomains: isRestrictedNonAcademic ? [] : db.subdomains,
+      indicators: isRestrictedNonAcademic ? [] : db.indicators,
+      assessmentScales: isRestrictedNonAcademic ? [] : db.assessmentScales,
+      baselineAssessments: isRestrictedNonAcademic ? [] : filterByStudent(db.baselineAssessments),
+      summarySnapshots: isRestrictedNonAcademic ? [] : filterByStudent(db.summarySnapshots),
+      dailyReports: isRestrictedNonAcademic ? [] : filterByStudent(db.dailyReports),
+      attendanceSessions: isRestrictedNonAcademic
+        ? []
+        : allowedClasses === null
+          ? db.attendanceSessions
+          : db.attendanceSessions.filter((s) => allowedClasses.has(s.classId)),
+      attendanceRecords: isRestrictedNonAcademic ? [] : filterByStudent(db.attendanceRecords),
       attendanceTablesReady: db.attendanceTablesReady ?? false,
-      observations: filterByStudent(db.observations),
-      weeklyReports: filterByStudent(db.weeklyReports),
-      monthlyReports: filterByStudent(db.monthlyReports),
-      semesterReports,
-      portfolios: filterByStudent(db.portfolios),
-      developmentPlans: filterByStudent(db.developmentPlans),
-      parentFeedback: filterByStudent(db.parentFeedback),
+      observations: isRestrictedNonAcademic ? [] : filterByStudent(db.observations),
+      weeklyReports: isRestrictedNonAcademic ? [] : filterByStudent(db.weeklyReports),
+      monthlyReports: isRestrictedNonAcademic ? [] : filterByStudent(db.monthlyReports),
+      semesterReports: isRestrictedNonAcademic ? [] : semesterReports,
+      portfolios: isRestrictedNonAcademic ? [] : filterByStudent(db.portfolios),
+      developmentPlans: isRestrictedNonAcademic ? [] : filterByStudent(db.developmentPlans),
+      parentFeedback: isRestrictedNonAcademic ? [] : filterByStudent(db.parentFeedback),
+      hafalanRecords: isRestrictedNonAcademic ? [] : filterByStudent(db.hafalanRecords),
+      mutabaahLogs: isRestrictedNonAcademic ? [] : filterByStudent(db.mutabaahLogs),
+      leaveRequests: isRestrictedNonAcademic ? [] : filterByStudent(db.leaveRequests),
+      parentMessages: isRestrictedNonAcademic ? [] : filterByStudent(db.parentMessages),
+      parentHubTablesReady: db.parentHubTablesReady ?? false,
+      lessonPlans: visibleLessonPlans,
+      lessonPlansReady: db.lessonPlansReady ?? false,
+      spmbSummary,
+      sppTablesReady: sppData.ready,
+      sppFeeTypes: sppData.feeTypes,
+      sppInvoices: sppData.invoices,
+      sppStatusLogs: sppData.statusLogs,
+      sppSummary: sppData.summary,
       notifications: visibleNotifications,
       auditLogs:
         role === 'SUPER_ADMIN' || role === 'KEPALA_SEKOLAH'
           ? db.auditLogs.slice(0, 120)
-          : [],
+          : role === 'BENDAHARA'
+            ? db.auditLogs.filter((l) => l.entityType.startsWith('SPP')).slice(0, 120)
+            : [],
       users:
         role === 'SUPER_ADMIN' || role === 'KEPALA_SEKOLAH' ? users : [],
       activeRole: role,
@@ -956,6 +1118,8 @@ const createUserSchema = z.object({
   role: z.enum([
     'SUPER_ADMIN',
     'KEPALA_SEKOLAH',
+    'ADMIN_SPMB',
+    'BENDAHARA',
     'GURU_KELAS',
     'GURU_PENDAMPING',
     'ORANG_TUA',
@@ -1170,6 +1334,7 @@ app.put(
 const classSchema = z.object({
   name: z.string().trim().min(2).max(100),
   phase: z.string().trim().max(60).default('Fondasi'),
+  campus: z.enum(['PUSAT', 'CABANG_DUTA_BINTARO']).optional().default('PUSAT'),
   academicYearId: z.string().min(1),
   homeroomTeacherId: z.string().nullable().optional(),
   assistantTeacherIds: z.array(z.string()).optional().default([]),
@@ -1218,20 +1383,24 @@ app.post(
     try {
       const admin = requireSupabaseAdmin();
       const id = makeId('cls');
-      const ins = await admin
+      const baseClassRow = {
+        id,
+        academic_year_id: parsed.data.academicYearId,
+        homeroom_teacher_id: parsed.data.homeroomTeacherId ?? null,
+        name: parsed.data.name,
+        phase: parsed.data.phase,
+        age_group: parsed.data.ageGroup,
+        description: parsed.data.description,
+        is_active: parsed.data.isActive,
+      };
+      let ins = await admin
         .from('classes')
-        .insert({
-          id,
-          academic_year_id: parsed.data.academicYearId,
-          homeroom_teacher_id: parsed.data.homeroomTeacherId ?? null,
-          name: parsed.data.name,
-          phase: parsed.data.phase,
-          age_group: parsed.data.ageGroup,
-          description: parsed.data.description,
-          is_active: parsed.data.isActive,
-        })
+        .insert({ ...baseClassRow, campus: parsed.data.campus })
         .select('*')
         .single();
+      if (ins.error && /column .*campus/i.test(ins.error.message)) {
+        ins = await admin.from('classes').insert(baseClassRow).select('*').single();
+      }
       assertDbOk('classes', ins);
       await syncClassTeachers(
         admin,
@@ -1276,20 +1445,29 @@ app.put(
     try {
       const admin = requireSupabaseAdmin();
       const id = String(req.params.id);
-      const upd = await admin
+      const baseClassUpd = {
+        academic_year_id: parsed.data.academicYearId,
+        homeroom_teacher_id: parsed.data.homeroomTeacherId ?? null,
+        name: parsed.data.name,
+        phase: parsed.data.phase,
+        age_group: parsed.data.ageGroup,
+        description: parsed.data.description,
+        is_active: parsed.data.isActive,
+      };
+      let upd = await admin
         .from('classes')
-        .update({
-          academic_year_id: parsed.data.academicYearId,
-          homeroom_teacher_id: parsed.data.homeroomTeacherId ?? null,
-          name: parsed.data.name,
-          phase: parsed.data.phase,
-          age_group: parsed.data.ageGroup,
-          description: parsed.data.description,
-          is_active: parsed.data.isActive,
-        })
+        .update({ ...baseClassUpd, campus: parsed.data.campus })
         .eq('id', id)
         .select('*')
         .maybeSingle();
+      if (upd.error && /column .*campus/i.test(upd.error.message)) {
+        upd = await admin
+          .from('classes')
+          .update(baseClassUpd)
+          .eq('id', id)
+          .select('*')
+          .maybeSingle();
+      }
       assertDbOk('classes', upd);
       if (!upd.data) {
         res.status(404).json({ error: 'Kelas tidak ditemukan.' });
@@ -1507,6 +1685,7 @@ const studentSchema = z.object({
   parentPhone: z.string().trim().max(50).optional().default(''),
   address: z.string().trim().max(400).optional().default(''),
   classId: z.string().min(1),
+  campus: z.enum(['PUSAT', 'CABANG_DUTA_BINTARO']).optional(),
   status: z.enum(['AKTIF', 'LULUS', 'PINDAH', 'CUTI']).optional().default('AKTIF'),
   specialNote: z.string().trim().max(400).optional().default(''),
   photoDataUrl: z.string().optional(),
@@ -1556,28 +1735,34 @@ app.post(
       const nickname =
         parsed.data.nickname || parsed.data.fullName.split(' ')[0] || parsed.data.fullName;
 
-      const ins = await admin
+      const targetClassObj = db.classes.find((c) => c.id === parsed.data.classId);
+      const resolvedCampus = parsed.data.campus ?? targetClassObj?.campus ?? 'PUSAT';
+      const baseStuRow = {
+        id,
+        student_number: studentNumber,
+        class_id: parsed.data.classId,
+        parent_id: null,
+        class_order_no: classOrderNo,
+        full_name: parsed.data.fullName,
+        nickname,
+        photo_url: photoStorageRef,
+        birth_place: parsed.data.birthPlace,
+        birth_date: parsed.data.birthDate || null,
+        gender: parsed.data.gender,
+        parent_name: parsed.data.parentName,
+        parent_phone: parsed.data.parentPhone,
+        address: parsed.data.address,
+        status: parsed.data.status,
+        special_note: parsed.data.specialNote,
+      };
+      let ins = await admin
         .from('students')
-        .insert({
-          id,
-          student_number: studentNumber,
-          class_id: parsed.data.classId,
-          parent_id: null,
-          class_order_no: classOrderNo,
-          full_name: parsed.data.fullName,
-          nickname,
-          photo_url: photoStorageRef,
-          birth_place: parsed.data.birthPlace,
-          birth_date: parsed.data.birthDate || null,
-          gender: parsed.data.gender,
-          parent_name: parsed.data.parentName,
-          parent_phone: parsed.data.parentPhone,
-          address: parsed.data.address,
-          status: parsed.data.status,
-          special_note: parsed.data.specialNote,
-        })
+        .insert({ ...baseStuRow, campus: resolvedCampus })
         .select('*')
         .single();
+      if (ins.error && /column .*campus/i.test(ins.error.message)) {
+        ins = await admin.from('students').insert(baseStuRow).select('*').single();
+      }
       assertDbOk('students', ins);
       invalidateBootstrapCache();
 
@@ -1681,26 +1866,37 @@ app.put(
         signedPhotoUrl = up.signedUrl;
       }
 
-      const upd = await admin
+      const targetClassObj = db.classes.find((c) => c.id === parsed.data.classId);
+      const resolvedCampus = parsed.data.campus ?? targetClassObj?.campus ?? student.campus ?? 'PUSAT';
+      const baseStuUpd = {
+        student_number: parsed.data.studentNumber || student.studentNumber,
+        full_name: parsed.data.fullName,
+        nickname: parsed.data.nickname || student.nickname,
+        photo_url: photoStorageRef,
+        birth_place: parsed.data.birthPlace,
+        birth_date: parsed.data.birthDate || null,
+        gender: parsed.data.gender,
+        parent_name: parsed.data.parentName,
+        parent_phone: parsed.data.parentPhone,
+        address: parsed.data.address,
+        class_id: parsed.data.classId,
+        status: parsed.data.status,
+        special_note: parsed.data.specialNote,
+      };
+      let upd = await admin
         .from('students')
-        .update({
-          student_number: parsed.data.studentNumber || student.studentNumber,
-          full_name: parsed.data.fullName,
-          nickname: parsed.data.nickname || student.nickname,
-          photo_url: photoStorageRef,
-          birth_place: parsed.data.birthPlace,
-          birth_date: parsed.data.birthDate || null,
-          gender: parsed.data.gender,
-          parent_name: parsed.data.parentName,
-          parent_phone: parsed.data.parentPhone,
-          address: parsed.data.address,
-          class_id: parsed.data.classId,
-          status: parsed.data.status,
-          special_note: parsed.data.specialNote,
-        })
+        .update({ ...baseStuUpd, campus: resolvedCampus })
         .eq('id', student.id)
         .select('*')
         .single();
+      if (upd.error && /column .*campus/i.test(upd.error.message)) {
+        upd = await admin
+          .from('students')
+          .update(baseStuUpd)
+          .eq('id', student.id)
+          .select('*')
+          .single();
+      }
       assertDbOk('students', upd);
 
       if (!signedPhotoUrl && photoStorageRef.startsWith('storage://')) {
@@ -3580,20 +3776,25 @@ app.post(
           const studentNumber = `HYS-${new Date().getFullYear()}-${String(db.students.length + createdStudents).padStart(3, '0')}`;
           const orderNo =
             db.students.filter((s) => s.classId === targetClass).length + createdStudents;
-          const insStu = await admin
+          const targetCampus = db.classes.find((c) => c.id === targetClass)?.campus ?? 'PUSAT';
+          const basePayload = {
+            id: stuId,
+            student_number: studentNumber,
+            class_order_no: orderNo,
+            full_name: name,
+            nickname: name.split(' ')[0] ?? name,
+            class_id: targetClass,
+            status: 'AKTIF',
+            special_note: String(row['Catatan'] ?? '').trim(),
+          };
+          let insStu = await admin
             .from('students')
-            .insert({
-              id: stuId,
-              student_number: studentNumber,
-              class_order_no: orderNo,
-              full_name: name,
-              nickname: name.split(' ')[0] ?? name,
-              class_id: targetClass,
-              status: 'AKTIF',
-              special_note: String(row['Catatan'] ?? '').trim(),
-            })
+            .insert({ ...basePayload, campus: targetCampus })
             .select('*')
             .single();
+          if (insStu.error && /column .*campus/i.test(insStu.error.message)) {
+            insStu = await admin.from('students').insert(basePayload).select('*').single();
+          }
           assertDbOk('students', insStu);
           stu = {
             id: stuId,
@@ -3609,6 +3810,7 @@ app.post(
             parentId: null,
             address: '',
             classId: targetClass,
+            campus: targetCampus,
             status: 'AKTIF',
             specialNote: String(row['Catatan'] ?? '').trim(),
             createdAt: String(insStu.data.created_at),
@@ -3816,31 +4018,6 @@ app.get(
   }
 );
 
-app.get(
-  '/api/export/seed-dataset-sql',
-  requireAuth,
-  requireRoles('SUPER_ADMIN'),
-  (_req, res) => {
-    const filePath = path.resolve(
-      process.cwd(),
-      'supabase',
-      'migrations',
-      '002_seed_dataset_raport.sql'
-    );
-    if (!fs.existsSync(filePath)) {
-      res.status(404).json({ error: 'File 002_seed_dataset_raport.sql belum tersedia.' });
-      return;
-    }
-    const sql = fs.readFileSync(filePath, 'utf8');
-    res.setHeader('Content-Type', 'text/sql; charset=utf-8');
-    res.setHeader(
-      'Content-Disposition',
-      'attachment; filename="002_seed_dataset_raport.sql"'
-    );
-    res.send(sql);
-  }
-);
-
 // Live Supabase connection & schema readiness check
 app.get(
   '/api/supabase/status',
@@ -3871,4 +4048,1922 @@ app.post(
   }
 );
 
+// =========================================================================
+// SPMB (PENERIMAAN MURID BARU) — SERVER-ONLY WRITES & PRIVATE STORAGE
+// =========================================================================
+const spmbRegisterSchema = z.object({
+  // Honeypot field for bots (must stay empty)
+  website: z.string().max(0).optional().default(''),
+  // Step 1: Data Ananda
+  childFullName: z.string().trim().min(2, 'Nama lengkap ananda minimal 2 karakter.').max(160),
+  childNickname: z.string().trim().max(60).optional().default(''),
+  childGender: z.enum(['L', 'P']),
+  childBirthPlace: z.string().trim().min(2, 'Tempat lahir wajib diisi.').max(100),
+  childBirthDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Format tanggal lahir tidak valid.'),
+  campus: z.enum(['PUSAT', 'CABANG_DUTA_BINTARO']),
+  programLevel: z.string().trim().min(2).max(120),
+  specialNote: z.string().trim().max(500).optional().default(''),
+  // Step 2: Data Wali
+  guardianName: z.string().trim().min(2, 'Nama wali wajib diisi.').max(140),
+  guardianRelation: z.enum(['Ayah', 'Ibu', 'Wali']).default('Wali'),
+  guardianPhone: z.string().trim().min(8, 'Nomor HP/WhatsApp wali tidak valid.').max(30),
+  guardianEmail: z.string().trim().max(160).optional().default(''),
+  address: z.string().trim().min(8, 'Alamat lengkap wajib diisi.').max(500),
+  // Step 3: Dokumen privat (base64 data URL, divalidasi ukuran + MIME + magic bytes)
+  docKkDataUrl: z.string().min(20, 'Dokumen Kartu Keluarga (KK) wajib diunggah.'),
+  docAktaDataUrl: z.string().min(20, 'Dokumen Akta Kelahiran wajib diunggah.'),
+  docPaymentDataUrl: z.string().optional().default(''),
+  // Step 4: Jadwal Observasi & Persetujuan Orang Tua (WAJIB)
+  observationDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Tanggal observasi wajib dipilih.'),
+  observationSlot: z.string().trim().min(3).max(60),
+  observationNote: z.string().trim().max(400).optional().default(''),
+  consentAccepted: z.literal(true, {
+    message: 'Orang tua wajib menyetujui pernyataan dan Kebijakan Privasi.',
+  }),
+});
+
+app.post('/api/spmb/register', async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+
+  // 1. Rate limiting per IP (in-memory sliding window)
+  const rl = checkSpmbSubmitLimit(req);
+  if (!rl.allowed) {
+    res.setHeader('Retry-After', String(rl.retryAfterSec));
+    res.status(429).json({
+      error: `Terlalu banyak pengiriman pendaftaran dari perangkat ini. Silakan coba lagi dalam ${Math.ceil(rl.retryAfterSec / 60)} menit.`,
+    });
+    return;
+  }
+
+  // 2. Reject bot honeypot quietly
+  if (typeof req.body?.website === 'string' && req.body.website.trim().length > 0) {
+    res.status(400).json({ error: 'Pengiriman tidak valid.' });
+    return;
+  }
+
+  // 3. Validate fields strictly
+  const parsed = spmbRegisterSchema.safeParse(req.body);
+  if (!parsed.success) {
+    const firstMsg = parsed.error.issues[0]?.message || 'Data pendaftaran belum lengkap atau tidak valid.';
+    res.status(400).json({ error: firstMsg });
+    return;
+  }
+
+  const data = parsed.data;
+  const normalizedPhone = normalizePhoneNumber(data.guardianPhone);
+  if (normalizedPhone.length < 9 || normalizedPhone.length > 16) {
+    res.status(400).json({ error: 'Nomor HP/WhatsApp wali harus berisi 9–15 digit angka.' });
+    return;
+  }
+  if (data.guardianEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(data.guardianEmail)) {
+    res.status(400).json({ error: 'Format email wali tidak valid.' });
+    return;
+  }
+
+  const todayIso = new Date().toISOString().slice(0, 10);
+  if (data.observationDate < todayIso) {
+    res.status(400).json({ error: 'Tanggal observasi tidak boleh di masa lalu.' });
+    return;
+  }
+  if (data.childBirthDate >= todayIso) {
+    res.status(400).json({ error: 'Tanggal lahir ananda tidak valid.' });
+    return;
+  }
+
+  // 4. Validate uploaded documents (type, decoded size <= 3 MB, magic bytes)
+  let kkDoc;
+  let aktaDoc;
+  let paymentDoc = null;
+  try {
+    kkDoc = parseAndValidateSpmbDocument(data.docKkDataUrl, 'Kartu Keluarga');
+    aktaDoc = parseAndValidateSpmbDocument(data.docAktaDataUrl, 'Akta Kelahiran');
+    if (data.docPaymentDataUrl && data.docPaymentDataUrl.trim()) {
+      paymentDoc = parseAndValidateSpmbDocument(data.docPaymentDataUrl, 'Bukti Transfer');
+    }
+  } catch (err) {
+    res.status(400).json({
+      error: err instanceof Error ? err.message : 'Dokumen tidak valid.',
+    });
+    return;
+  }
+
+  const admin = getSupabaseAdminClient();
+  if (!admin) {
+    res.status(503).json({
+      error: 'Layanan penyimpanan pendaftaran belum siap. Silakan hubungi admin WhatsApp.',
+    });
+    return;
+  }
+
+  const ipHash = hashIpAddress(req);
+  const uploadedRefs: string[] = [];
+
+  try {
+    // 5. Database-backed rate limit (3 per 30 min per hashed IP) & duplicate check (24 hours)
+    const thirtyMinAgo = new Date(Date.now() - 30 * 60 * 1000).toISOString();
+    const ipCountRes = await admin
+      .from('spmb_registrations')
+      .select('id', { count: 'exact', head: true })
+      .eq('submission_ip_hash', ipHash)
+      .gte('created_at', thirtyMinAgo);
+
+    if (ipCountRes.error && isMissingTableError(ipCountRes.error)) {
+      res.status(503).json({
+        error:
+          'Tabel pendaftaran SPMB belum diaktifkan (migrasi 004_spmb.sql belum dijalankan). Silakan hubungi admin sekolah.',
+      });
+      return;
+    }
+    if (!ipCountRes.error && (ipCountRes.count ?? 0) >= 3) {
+      res.status(429).json({
+        error: 'Batas pengiriman tercapai dari jaringan ini. Silakan coba kembali 30 menit lagi.',
+      });
+      return;
+    }
+
+    const dayAgo = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+    const dupRes = await admin
+      .from('spmb_registrations')
+      .select('id')
+      .eq('guardian_phone_normalized', normalizedPhone)
+      .eq('child_birth_date', data.childBirthDate)
+      .ilike('child_full_name', data.childFullName)
+      .gte('created_at', dayAgo)
+      .limit(1);
+
+    if (!dupRes.error && dupRes.data && dupRes.data.length > 0) {
+      res.status(409).json({
+        error:
+          'Pendaftaran untuk ananda dengan nomor HP wali ini sudah terkirim dalam 24 jam terakhir. Silakan gunakan menu Cek Status.',
+      });
+      return;
+    }
+
+    // 6. Generate unique random registration code & upload docs to private bucket
+    const regId = makeId('spmb');
+    let registrationCode = generateRegistrationCode();
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const exists = await admin
+        .from('spmb_registrations')
+        .select('id')
+        .eq('registration_code', registrationCode)
+        .maybeSingle();
+      if (!exists.data) break;
+      registrationCode = generateRegistrationCode();
+    }
+
+    const kkUp = await uploadSpmbDocument(admin, regId, kkDoc);
+    uploadedRefs.push(kkUp.storageRef);
+    const aktaUp = await uploadSpmbDocument(admin, regId, aktaDoc);
+    uploadedRefs.push(aktaUp.storageRef);
+
+    let payUp: { storageRef: string; fileName: string; mimeType: string } | null = null;
+    if (paymentDoc) {
+      payUp = await uploadSpmbDocument(admin, regId, paymentDoc);
+      uploadedRefs.push(payUp.storageRef);
+    }
+
+    const nowIso = new Date().toISOString();
+    const ins = await admin
+      .from('spmb_registrations')
+      .insert({
+        id: regId,
+        registration_code: registrationCode,
+        status: 'MENUNGGU',
+        child_full_name: data.childFullName,
+        child_nickname: data.childNickname || data.childFullName.split(/\s+/)[0] || '',
+        child_gender: data.childGender,
+        child_birth_place: data.childBirthPlace,
+        child_birth_date: data.childBirthDate,
+        campus: data.campus,
+        program_level: data.programLevel,
+        special_note: data.specialNote,
+        guardian_name: data.guardianName,
+        guardian_relation: data.guardianRelation,
+        guardian_phone: data.guardianPhone,
+        guardian_phone_normalized: normalizedPhone,
+        guardian_email: data.guardianEmail.toLowerCase(),
+        address: data.address,
+        doc_kk_ref: kkUp.storageRef,
+        doc_kk_name: kkUp.fileName,
+        doc_kk_mime: kkUp.mimeType,
+        doc_akta_ref: aktaUp.storageRef,
+        doc_akta_name: aktaUp.fileName,
+        doc_akta_mime: aktaUp.mimeType,
+        doc_payment_ref: payUp?.storageRef ?? '',
+        doc_payment_name: payUp?.fileName ?? '',
+        doc_payment_mime: payUp?.mimeType ?? '',
+        payment_status: payUp ? 'MENUNGGU_CEK' : 'BELUM_BAYAR',
+        observation_date: data.observationDate,
+        observation_slot: data.observationSlot,
+        observation_note: data.observationNote,
+        consent_accepted: true,
+        consent_accepted_at: nowIso,
+        submission_ip_hash: ipHash,
+      })
+      .select('id, registration_code, status, observation_date, observation_slot, campus, program_level, created_at')
+      .single();
+
+    if (ins.error) {
+      await removeSpmbDocuments(admin, uploadedRefs);
+      if (isMissingTableError(ins.error)) {
+        res.status(503).json({
+          error: 'Tabel SPMB belum tersedia (migrasi 004_spmb.sql belum dijalankan).',
+        });
+        return;
+      }
+      throw new Error(ins.error.message);
+    }
+
+    recordSpmbSubmitHit(req);
+
+    // Notify admins inside portal
+    await admin
+      .from('notifications')
+      .insert({
+        id: makeId('ntf'),
+        target_role: 'SUPER_ADMIN',
+        title: 'Pendaftar SPMB Baru',
+        message: `Pendaftaran baru (${registrationCode}) telah masuk untuk ${data.campus === 'PUSAT' ? 'Kampus Pusat' : 'Cabang Duta Bintaro'} — jadwal observasi ${data.observationDate}.`,
+        is_read: false,
+      })
+      .then(() => {}, () => {});
+
+    res.status(201).json({
+      registrationCode,
+      status: 'MENUNGGU',
+      campus: data.campus,
+      programLevel: data.programLevel,
+      observationDate: data.observationDate,
+      observationSlot: data.observationSlot,
+      paymentStatus: payUp ? 'MENUNGGU_CEK' : 'BELUM_BAYAR',
+      createdAt: String(ins.data.created_at),
+    });
+  } catch (err) {
+    if (uploadedRefs.length > 0) {
+      await removeSpmbDocuments(admin, uploadedRefs);
+    }
+    res.status(500).json({
+      error:
+        err instanceof Error
+          ? err.message
+          : `Gagal menyimpan pendaftaran. Pastikan migrasi 004_spmb.sql dan bucket privat "${SPMB_BUCKET}" sudah aktif.`,
+    });
+  }
+});
+
+const spmbStatusQuerySchema = z.object({
+  registrationCode: z.string().trim().min(6).max(40),
+  guardianPhone: z.string().trim().min(8).max(30),
+});
+
+app.post('/api/spmb/status', async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const rl = checkSpmbStatusLimit(req);
+  if (!rl.allowed) {
+    res.setHeader('Retry-After', String(rl.retryAfterSec));
+    res.status(429).json({
+      error: `Terlalu banyak percobaan cek status. Coba lagi dalam ${Math.ceil(rl.retryAfterSec / 60)} menit.`,
+    });
+    return;
+  }
+
+  const parsed = spmbStatusQuerySchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({
+      error: 'Masukkan nomor pendaftaran dan nomor HP wali yang valid.',
+    });
+    return;
+  }
+
+  const code = parsed.data.registrationCode.trim().toUpperCase();
+  const normalizedPhone = normalizePhoneNumber(parsed.data.guardianPhone);
+  if (normalizedPhone.length < 9) {
+    res.status(400).json({ error: 'Nomor HP wali tidak valid.' });
+    return;
+  }
+
+  const admin = getSupabaseAdminClient();
+  if (!admin) {
+    res.status(503).json({ error: 'Layanan cek status belum siap.' });
+    return;
+  }
+
+  try {
+    const q = await admin
+      .from('spmb_registrations')
+      .select(
+        'registration_code, status, child_full_name, child_nickname, campus, program_level, payment_status, observation_date, observation_slot, public_status_note, guardian_phone_normalized, created_at, updated_at'
+      )
+      .eq('registration_code', code)
+      .maybeSingle();
+
+    if (q.error) {
+      if (isMissingTableError(q.error)) {
+        res.status(503).json({
+          error: 'Fitur SPMB belum aktif (migrasi 004_spmb.sql belum dijalankan).',
+        });
+        return;
+      }
+      throw new Error(q.error.message);
+    }
+
+    // Generic mismatch message to prevent registration code enumeration
+    if (
+      !q.data ||
+      !safeTimingEqualText(
+        String(q.data.guardian_phone_normalized ?? ''),
+        normalizedPhone
+      )
+    ) {
+      res.status(404).json({
+        error: 'Nomor pendaftaran atau nomor HP wali tidak cocok. Periksa kembali data Anda.',
+      });
+      return;
+    }
+
+    res.json({
+      registrationCode: String(q.data.registration_code),
+      status: String(q.data.status),
+      childLabel: maskChildLabel(
+        String(q.data.child_full_name ?? ''),
+        String(q.data.child_nickname ?? '')
+      ),
+      campus: String(q.data.campus),
+      programLevel: String(q.data.program_level ?? ''),
+      paymentStatus: String(q.data.payment_status ?? 'BELUM_BAYAR'),
+      observationDate: String(q.data.observation_date ?? ''),
+      observationSlot: String(q.data.observation_slot ?? ''),
+      publicStatusNote: String(q.data.public_status_note ?? ''),
+      createdAt: String(q.data.created_at ?? ''),
+      updatedAt: String(q.data.updated_at ?? ''),
+    });
+  } catch (err) {
+    res.status(500).json({
+      error: err instanceof Error ? err.message : 'Gagal memeriksa status pendaftaran.',
+    });
+  }
+});
+
+// Admin & Kepala Sekolah: List all SPMB registrations
+app.get(
+  '/api/spmb/registrations',
+  requireAuth,
+  requireRoles('SUPER_ADMIN', 'KEPALA_SEKOLAH', 'ADMIN_SPMB'),
+  async (_req: AuthedRequest, res) => {
+    try {
+      const admin = requireSupabaseAdmin();
+      const q = await admin
+        .from('spmb_registrations')
+        .select('*')
+        .order('created_at', { ascending: false });
+
+      if (q.error) {
+        if (isMissingTableError(q.error)) {
+          res.json({ tableReady: false, registrations: [] });
+          return;
+        }
+        throw new Error(q.error.message);
+      }
+
+      const registrations = (q.data ?? []).map((row) =>
+        mapSpmbRow(row as Record<string, unknown>)
+      );
+      res.json({ tableReady: true, registrations });
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'Gagal memuat daftar pendaftar SPMB.',
+      });
+    }
+  }
+);
+
+// Admin & Kepala Sekolah: Open private SPMB document via short-lived signed URL (5 min)
+app.get(
+  '/api/spmb/registrations/:id/document/:docType',
+  requireAuth,
+  requireRoles('SUPER_ADMIN', 'KEPALA_SEKOLAH', 'ADMIN_SPMB'),
+  async (req: AuthedRequest, res) => {
+    const docType = String(req.params.docType);
+    if (docType !== 'kk' && docType !== 'akta' && docType !== 'payment') {
+      res.status(400).json({ error: 'Jenis dokumen tidak valid.' });
+      return;
+    }
+    try {
+      const admin = requireSupabaseAdmin();
+      const q = await admin
+        .from('spmb_registrations')
+        .select('id, doc_kk_ref, doc_akta_ref, doc_payment_ref')
+        .eq('id', String(req.params.id))
+        .maybeSingle();
+      if (q.error || !q.data) {
+        res.status(404).json({ error: 'Data pendaftar tidak ditemukan.' });
+        return;
+      }
+      const ref = getDocRefByType(q.data as Record<string, unknown>, docType);
+      if (!ref) {
+        res.status(404).json({ error: 'Dokumen belum diunggah.' });
+        return;
+      }
+      const signedUrl = await createSpmbSignedUrl(admin, ref, 300);
+      if (!signedUrl) {
+        res.status(404).json({ error: 'Gagal membuat tautan sementara untuk dokumen.' });
+        return;
+      }
+      res.json({ signedUrl });
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'Gagal membuka dokumen privat.',
+      });
+    }
+  }
+);
+
+// Admin & Kepala Sekolah: Update registration status, payment status, observation & notes
+const spmbUpdateStatusSchema = z.object({
+  status: z.enum([
+    'MENUNGGU',
+    'TERVERIFIKASI',
+    'OBSERVASI',
+    'DITERIMA',
+    'CADANGAN',
+    'DITOLAK',
+    'SUDAH_JADI_MURID',
+  ]),
+  paymentStatus: z.enum(['BELUM_BAYAR', 'MENUNGGU_CEK', 'LUNAS']).optional(),
+  observationDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  observationSlot: z.string().trim().min(3).max(60).optional(),
+  adminNote: z.string().trim().max(1000).optional().default(''),
+  publicStatusNote: z.string().trim().max(500).optional().default(''),
+});
+
+app.put(
+  '/api/spmb/registrations/:id/status',
+  requireAuth,
+  requireRoles('SUPER_ADMIN', 'KEPALA_SEKOLAH', 'ADMIN_SPMB'),
+  async (req: AuthedRequest, res) => {
+    const parsed = spmbUpdateStatusSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Perubahan status tidak valid.' });
+      return;
+    }
+    try {
+      const admin = requireSupabaseAdmin();
+      const regId = String(req.params.id);
+      const cur = await admin
+        .from('spmb_registrations')
+        .select('*')
+        .eq('id', regId)
+        .maybeSingle();
+      if (cur.error || !cur.data) {
+        res.status(404).json({ error: 'Data pendaftar tidak ditemukan.' });
+        return;
+      }
+
+      const patch: Record<string, unknown> = {
+        status: parsed.data.status,
+        admin_note: parsed.data.adminNote,
+        public_status_note: parsed.data.publicStatusNote,
+      };
+      if (parsed.data.paymentStatus) {
+        patch.payment_status = parsed.data.paymentStatus;
+      }
+      if (parsed.data.observationDate) {
+        patch.observation_date = parsed.data.observationDate;
+      }
+      if (parsed.data.observationSlot) {
+        patch.observation_slot = parsed.data.observationSlot;
+      }
+
+      const upd = await admin
+        .from('spmb_registrations')
+        .update(patch)
+        .eq('id', regId)
+        .select('*')
+        .single();
+      assertDbOk('spmb_registrations', upd);
+
+      await appendAuditLogDb(admin, {
+        actorId: req.auth!.userId,
+        actorName: req.auth!.fullName,
+        actorRole: req.auth!.activeRole,
+        action: 'UPDATE_SPMB_STATUS',
+        entityType: 'SPMB',
+        entityId: regId,
+        summary: `Status SPMB ${String(cur.data.registration_code)} diubah ke ${parsed.data.status}.`,
+      });
+
+      res.json(mapSpmbRow(upd.data as Record<string, unknown>));
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Gagal memperbarui status SPMB.',
+      });
+    }
+  }
+);
+
+// Admin & Kepala Sekolah: Convert SPMB applicant to active Student without retyping
+const spmbConvertSchema = z.object({
+  classId: z.string().min(1, 'Kelas tujuan wajib dipilih.'),
+  studentNumber: z.string().trim().max(50).optional().default(''),
+});
+
+app.post(
+  '/api/spmb/registrations/:id/convert-to-student',
+  requireAuth,
+  requireRoles('SUPER_ADMIN', 'KEPALA_SEKOLAH', 'ADMIN_SPMB'),
+  async (req: AuthedRequest, res) => {
+    const parsed = spmbConvertSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Pilih kelas tujuan terlebih dahulu.' });
+      return;
+    }
+    try {
+      const admin = requireSupabaseAdmin();
+      const regId = String(req.params.id);
+      const curRes = await admin
+        .from('spmb_registrations')
+        .select('*')
+        .eq('id', regId)
+        .maybeSingle();
+      if (curRes.error || !curRes.data) {
+        res.status(404).json({ error: 'Data pendaftar tidak ditemukan.' });
+        return;
+      }
+      const reg = curRes.data as Record<string, unknown>;
+
+      if (reg.converted_student_id) {
+        res.status(409).json({
+          error: 'Pendaftar ini sudah dikonversi menjadi peserta didik sebelumnya.',
+          studentId: String(reg.converted_student_id),
+        });
+        return;
+      }
+
+      const { db } = await loadFullDatabase(admin);
+      const targetClass = db.classes.find((c) => c.id === parsed.data.classId);
+      if (!targetClass) {
+        res.status(404).json({ error: 'Kelas tujuan tidak ditemukan.' });
+        return;
+      }
+
+      const studentId = makeId('stu');
+      const classOrderNo =
+        db.students.filter((s) => s.classId === parsed.data.classId).length + 1;
+      const studentNumber =
+        parsed.data.studentNumber ||
+        `HYS-${new Date().getFullYear()}-${String(db.students.length + 1).padStart(3, '0')}`;
+      const fullName = String(reg.child_full_name ?? '').trim();
+      const nickname =
+        String(reg.child_nickname ?? '').trim() ||
+        fullName.split(/\s+/)[0] ||
+        fullName;
+
+      const stuCampus =
+        String(reg.campus ?? '') === 'CABANG_DUTA_BINTARO'
+          ? 'CABANG_DUTA_BINTARO'
+          : targetClass.campus ?? 'PUSAT';
+      const baseConvertStu = {
+        id: studentId,
+        student_number: studentNumber,
+        class_id: parsed.data.classId,
+        parent_id: null,
+        class_order_no: classOrderNo,
+        full_name: fullName,
+        nickname,
+        photo_url: '',
+        birth_place: String(reg.child_birth_place ?? ''),
+        birth_date: reg.child_birth_date ? String(reg.child_birth_date) : null,
+        gender: String(reg.child_gender ?? ''),
+        parent_name: String(reg.guardian_name ?? ''),
+        parent_phone: String(reg.guardian_phone ?? ''),
+        address: String(reg.address ?? ''),
+        status: 'AKTIF',
+        special_note: String(reg.special_note ?? ''),
+      };
+      let insStu = await admin
+        .from('students')
+        .insert({ ...baseConvertStu, campus: stuCampus })
+        .select('*')
+        .single();
+      if (insStu.error && /column .*campus/i.test(insStu.error.message)) {
+        insStu = await admin.from('students').insert(baseConvertStu).select('*').single();
+      }
+      assertDbOk('students', insStu);
+      invalidateBootstrapCache();
+
+      const activeSem = db.semesters.find((s) => s.isActive) ?? db.semesters[0];
+      if (activeSem) {
+        await admin.from('semester_reports').insert({
+          id: makeId('rep'),
+          student_id: studentId,
+          class_id: parsed.data.classId,
+          semester_id: activeSem.id,
+          version: 1,
+          status: 'DRAFT',
+        });
+      }
+
+      const nowIso = new Date().toISOString();
+      const updReg = await admin
+        .from('spmb_registrations')
+        .update({
+          status: 'SUDAH_JADI_MURID',
+          converted_student_id: studentId,
+          converted_at: nowIso,
+          converted_by: req.auth!.fullName,
+        })
+        .eq('id', regId)
+        .select('*')
+        .single();
+      assertDbOk('spmb_registrations', updReg);
+
+      await appendAuditLogDb(admin, {
+        actorId: req.auth!.userId,
+        actorName: req.auth!.fullName,
+        actorRole: req.auth!.activeRole,
+        action: 'CONVERT_SPMB_TO_STUDENT',
+        entityType: 'SPMB',
+        entityId: regId,
+        summary: `Pendaftar ${String(reg.registration_code)} (${fullName}) dijadikan murid di kelas ${targetClass.name}.`,
+      });
+
+      res.status(201).json({
+        studentId,
+        studentNumber,
+        registration: mapSpmbRow(updReg.data as Record<string, unknown>),
+      });
+    } catch (err) {
+      res.status(400).json({
+        error:
+          err instanceof Error
+            ? err.message
+            : 'Gagal mengonversi pendaftar menjadi murid.',
+      });
+    }
+  }
+);
+
+// =========================================================================
+// PARENT HUB (005): HAFALAN, MUTABA'AH RUMAH, IZIN/SAKIT & PESAN GURU
+// Strict per-child access control (canAccessStudent) on every route.
+// =========================================================================
+const hafalanSchema = z.object({
+  id: z.string().optional(),
+  studentId: z.string().min(1),
+  semesterId: z.string().nullable().optional(),
+  category: z.enum(['SURAH', 'DOA', 'HADITS', 'IQRA']),
+  title: z.string().trim().min(2).max(160),
+  targetRange: z.string().trim().max(120).optional().default(''),
+  status: z.enum(['MULAI', 'PROSES', 'LANCAR', 'MURAJAAH']),
+  recordedDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  teacherNote: z.string().trim().max(600).optional().default(''),
+});
+
+app.post(
+  '/api/hafalan',
+  requireAuth,
+  requireRoles('SUPER_ADMIN', 'KEPALA_SEKOLAH', 'GURU_KELAS', 'GURU_PENDAMPING'),
+  async (req: AuthedRequest, res) => {
+    const parsed = hafalanSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Data hafalan belum lengkap atau tidak valid.' });
+      return;
+    }
+    try {
+      const admin = requireSupabaseAdmin();
+      const { db } = await loadFullDatabase(admin);
+      const student = await resolveStudentOrError(db, req.auth!, parsed.data.studentId, res);
+      if (!student) return;
+
+      const id = parsed.data.id || makeId('hfl');
+      const row = {
+        id,
+        student_id: student.id,
+        class_id: student.classId,
+        semester_id: parsed.data.semesterId ?? null,
+        category: parsed.data.category,
+        title: parsed.data.title,
+        target_range: parsed.data.targetRange,
+        status: parsed.data.status,
+        recorded_date: parsed.data.recordedDate,
+        teacher_note: parsed.data.teacherNote,
+        recorded_by: req.auth!.userId,
+        recorded_by_name: req.auth!.fullName,
+      };
+      const up = await admin.from('student_hafalan').upsert(row).select('*').single();
+      if (up.error) {
+        if (isMissingTableError(up.error)) {
+          res.status(503).json({
+            error: 'Tabel hafalan belum tersedia. Jalankan migrasi supabase/migrations/005_parent_hub.sql di SQL Editor Supabase.',
+          });
+          return;
+        }
+        throw new Error(up.error.message);
+      }
+      res.status(parsed.data.id ? 200 : 201).json(mapHafalanRecord(up.data as Record<string, unknown>));
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Gagal menyimpan catatan hafalan.',
+      });
+    }
+  }
+);
+
+app.delete(
+  '/api/hafalan/:id',
+  requireAuth,
+  requireRoles('SUPER_ADMIN', 'KEPALA_SEKOLAH', 'GURU_KELAS', 'GURU_PENDAMPING'),
+  async (req: AuthedRequest, res) => {
+    try {
+      const admin = requireSupabaseAdmin();
+      const { db } = await loadFullDatabase(admin);
+      const cur = db.hafalanRecords.find((h) => h.id === String(req.params.id));
+      if (!cur) {
+        res.status(404).json({ error: 'Catatan hafalan tidak ditemukan.' });
+        return;
+      }
+      if (!canAccessStudent(db, req.auth!, cur.studentId)) {
+        res.status(403).json({ error: 'Tidak memiliki akses menghapus catatan ini.' });
+        return;
+      }
+      const del = await admin.from('student_hafalan').delete().eq('id', cur.id);
+      assertDbOk('student_hafalan', del);
+      res.json({ ok: true });
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Gagal menghapus catatan hafalan.',
+      });
+    }
+  }
+);
+
+const mutabaahSchema = z.object({
+  studentId: z.string().min(1),
+  semesterId: z.string().nullable().optional(),
+  logDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  prayerDone: z.boolean(),
+  murajaahDone: z.boolean(),
+  adabDone: z.boolean(),
+  independenceDone: z.boolean(),
+  sleepOnTime: z.boolean(),
+  note: z.string().trim().max(600).optional().default(''),
+});
+
+app.post('/api/mutabaah', requireAuth, async (req: AuthedRequest, res) => {
+  const parsed = mutabaahSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Data mutaba\'ah rumah tidak valid.' });
+    return;
+  }
+  try {
+    const admin = requireSupabaseAdmin();
+    const { db } = await loadFullDatabase(admin);
+    const student = await resolveStudentOrError(db, req.auth!, parsed.data.studentId, res);
+    if (!student) return;
+
+    const existing = db.mutabaahLogs.find(
+      (m) => m.studentId === student.id && m.logDate === parsed.data.logDate
+    );
+    const id = existing?.id ?? makeId('mtb');
+    const isParent = req.auth!.activeRole === 'ORANG_TUA';
+    const payload = {
+      id,
+      student_id: student.id,
+      class_id: student.classId,
+      semester_id: parsed.data.semesterId ?? existing?.semesterId ?? null,
+      log_date: parsed.data.logDate,
+      prayer_done: parsed.data.prayerDone,
+      murajaah_done: parsed.data.murajaahDone,
+      adab_done: parsed.data.adabDone,
+      independence_done: parsed.data.independenceDone,
+      sleep_on_time: parsed.data.sleepOnTime,
+      note: parsed.data.note,
+      parent_user_id: isParent ? req.auth!.userId : (existing?.parentUserId ?? null),
+      parent_name: isParent ? req.auth!.fullName : (existing?.parentName ?? ''),
+    };
+
+    const up = await admin
+      .from('student_mutabaah')
+      .upsert(payload, { onConflict: 'student_id,log_date' })
+      .select('*')
+      .single();
+    if (up.error) {
+      if (isMissingTableError(up.error)) {
+        res.status(503).json({
+          error: 'Tabel mutaba\'ah belum tersedia. Jalankan migrasi supabase/migrations/005_parent_hub.sql di SQL Editor Supabase.',
+        });
+        return;
+      }
+      throw new Error(up.error.message);
+    }
+
+    res.status(existing ? 200 : 201).json(mapMutabaahLog(up.data as Record<string, unknown>));
+  } catch (err) {
+    res.status(400).json({
+      error: err instanceof Error ? err.message : 'Gagal menyimpan mutaba\'ah rumah.',
+    });
+  }
+});
+
+app.put(
+  '/api/mutabaah/:id/teacher-note',
+  requireAuth,
+  requireRoles('SUPER_ADMIN', 'KEPALA_SEKOLAH', 'GURU_KELAS', 'GURU_PENDAMPING'),
+  async (req: AuthedRequest, res) => {
+    const schema = z.object({
+      teacherComment: z.string().trim().max(500),
+    });
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Catatan guru tidak valid.' });
+      return;
+    }
+    try {
+      const admin = requireSupabaseAdmin();
+      const { db } = await loadFullDatabase(admin);
+      const cur = db.mutabaahLogs.find((m) => m.id === String(req.params.id));
+      if (!cur) {
+        res.status(404).json({ error: 'Data mutaba\'ah tidak ditemukan.' });
+        return;
+      }
+      if (!canAccessStudent(db, req.auth!, cur.studentId)) {
+        res.status(403).json({ error: 'Anda hanya dapat menanggapi mutaba\'ah murid di kelas Anda.' });
+        return;
+      }
+      const upd = await admin
+        .from('student_mutabaah')
+        .update({
+          teacher_seen_by: req.auth!.fullName,
+          teacher_seen_at: new Date().toISOString(),
+          teacher_comment: parsed.data.teacherComment,
+        })
+        .eq('id', cur.id)
+        .select('*')
+        .single();
+      assertDbOk('student_mutabaah', upd);
+      res.json(mapMutabaahLog(upd.data as Record<string, unknown>));
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Gagal menyimpan tanggapan guru.',
+      });
+    }
+  }
+);
+
+const leaveRequestSchema = z.object({
+  studentId: z.string().min(1),
+  semesterId: z.string().nullable().optional(),
+  leaveType: z.enum(['SAKIT', 'IZIN']),
+  startDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  endDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  reason: z.string().trim().min(3, 'Tuliskan alasan singkat izin atau sakit.').max(600),
+});
+
+app.post('/api/leave-requests', requireAuth, async (req: AuthedRequest, res) => {
+  const parsed = leaveRequestSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({
+      error: parsed.error.issues[0]?.message || 'Data pengajuan izin tidak valid.',
+    });
+    return;
+  }
+  if (parsed.data.endDate < parsed.data.startDate) {
+    res.status(400).json({ error: 'Tanggal selesai tidak boleh lebih awal dari tanggal mulai.' });
+    return;
+  }
+  try {
+    const admin = requireSupabaseAdmin();
+    const { db } = await loadFullDatabase(admin);
+    const student = await resolveStudentOrError(db, req.auth!, parsed.data.studentId, res);
+    if (!student) return;
+
+    const id = makeId('lvr');
+    const ins = await admin
+      .from('student_leave_requests')
+      .insert({
+        id,
+        student_id: student.id,
+        class_id: student.classId,
+        semester_id: parsed.data.semesterId ?? null,
+        leave_type: parsed.data.leaveType,
+        start_date: parsed.data.startDate,
+        end_date: parsed.data.endDate,
+        reason: parsed.data.reason,
+        status: 'MENUNGGU',
+        submitted_by: req.auth!.userId,
+        submitted_by_name: req.auth!.fullName,
+      })
+      .select('*')
+      .single();
+
+    if (ins.error) {
+      if (isMissingTableError(ins.error)) {
+        res.status(503).json({
+          error: 'Tabel pengajuan izin belum tersedia. Jalankan migrasi supabase/migrations/005_parent_hub.sql di SQL Editor Supabase.',
+        });
+        return;
+      }
+      throw new Error(ins.error.message);
+    }
+
+    // Also pre-fill attendance info if today is inside requested range and attendance table exists
+    const todayIso = new Date().toISOString().slice(0, 10);
+    if (
+      db.attendanceTablesReady &&
+      parsed.data.startDate <= todayIso &&
+      parsed.data.endDate >= todayIso &&
+      parsed.data.semesterId
+    ) {
+      const existingAtt = db.attendanceRecords.find(
+        (a) => a.studentId === student.id && a.date === todayIso
+      );
+      await admin
+        .from('daily_attendance')
+        .upsert({
+          id: existingAtt?.id ?? `att_${student.id}_${todayIso}`,
+          student_id: student.id,
+          class_id: student.classId,
+          semester_id: parsed.data.semesterId,
+          attendance_date: todayIso,
+          status: parsed.data.leaveType,
+          check_in_time: existingAtt?.checkInTime ?? '',
+          note: existingAtt?.note ?? '',
+          source: 'PARENT_PREINFO',
+          parent_confirmed_by: req.auth!.userId,
+          parent_confirmed_by_name: req.auth!.fullName,
+          parent_confirmed_at: new Date().toISOString(),
+          parent_note: parsed.data.reason,
+        })
+        .then(() => {}, () => {});
+    }
+
+    await admin
+      .from('notifications')
+      .insert({
+        id: makeId('ntf'),
+        target_role: 'GURU_KELAS',
+        student_id: student.id,
+        title: parsed.data.leaveType === 'SAKIT' ? 'Info Sakit dari Orang Tua' : 'Pengajuan Izin dari Orang Tua',
+        message: `${student.nickname || student.fullName}: ${parsed.data.leaveType} (${parsed.data.startDate}${parsed.data.endDate !== parsed.data.startDate ? ` s.d. ${parsed.data.endDate}` : ''}) — ${parsed.data.reason}`,
+        is_read: false,
+      })
+      .then(() => {}, () => {});
+
+    res.status(201).json(mapLeaveRequest(ins.data as Record<string, unknown>));
+  } catch (err) {
+    res.status(400).json({
+      error: err instanceof Error ? err.message : 'Gagal mengirim pengajuan izin/sakit.',
+    });
+  }
+});
+
+app.put(
+  '/api/leave-requests/:id/review',
+  requireAuth,
+  requireRoles('SUPER_ADMIN', 'KEPALA_SEKOLAH', 'GURU_KELAS', 'GURU_PENDAMPING'),
+  async (req: AuthedRequest, res) => {
+    const schema = z.object({
+      status: z.enum(['DITERIMA', 'DITOLAK']),
+      reviewNote: z.string().trim().max(400).optional().default(''),
+    });
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Status tinjauan tidak valid.' });
+      return;
+    }
+    try {
+      const admin = requireSupabaseAdmin();
+      const { db } = await loadFullDatabase(admin);
+      const cur = db.leaveRequests.find((l) => l.id === String(req.params.id));
+      if (!cur) {
+        res.status(404).json({ error: 'Pengajuan izin tidak ditemukan.' });
+        return;
+      }
+      if (!canAccessStudent(db, req.auth!, cur.studentId)) {
+        res.status(403).json({ error: 'Tidak memiliki akses meninjau pengajuan ini.' });
+        return;
+      }
+      const upd = await admin
+        .from('student_leave_requests')
+        .update({
+          status: parsed.data.status,
+          review_note: parsed.data.reviewNote,
+          reviewed_by: req.auth!.userId,
+          reviewed_by_name: req.auth!.fullName,
+          reviewed_at: new Date().toISOString(),
+        })
+        .eq('id', cur.id)
+        .select('*')
+        .single();
+      assertDbOk('student_leave_requests', upd);
+      res.json(mapLeaveRequest(upd.data as Record<string, unknown>));
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Gagal memperbarui status pengajuan izin.',
+      });
+    }
+  }
+);
+
+const parentMessageSchema = z.object({
+  studentId: z.string().min(1),
+  body: z.string().trim().min(2, 'Tuliskan pesan terlebih dahulu.').max(1200),
+});
+
+app.post('/api/parent-messages', requireAuth, async (req: AuthedRequest, res) => {
+  const parsed = parentMessageSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({
+      error: parsed.error.issues[0]?.message || 'Pesan tidak boleh kosong.',
+    });
+    return;
+  }
+  try {
+    const admin = requireSupabaseAdmin();
+    const { db } = await loadFullDatabase(admin);
+    const student = await resolveStudentOrError(db, req.auth!, parsed.data.studentId, res);
+    if (!student) return;
+
+    const isParent = req.auth!.activeRole === 'ORANG_TUA';
+    const ins = await admin
+      .from('parent_messages')
+      .insert({
+        id: makeId('msg'),
+        student_id: student.id,
+        class_id: student.classId,
+        sender_user_id: req.auth!.userId,
+        sender_name: req.auth!.fullName,
+        sender_role: req.auth!.activeRole,
+        body: parsed.data.body,
+        is_read_by_parent: isParent,
+        is_read_by_teacher: !isParent,
+      })
+      .select('*')
+      .single();
+
+    if (ins.error) {
+      if (isMissingTableError(ins.error)) {
+        res.status(503).json({
+          error: 'Tabel pesan belum tersedia. Jalankan migrasi supabase/migrations/005_parent_hub.sql di SQL Editor Supabase.',
+        });
+        return;
+      }
+      throw new Error(ins.error.message);
+    }
+
+    res.status(201).json(mapParentMessage(ins.data as Record<string, unknown>));
+  } catch (err) {
+    res.status(400).json({
+      error: err instanceof Error ? err.message : 'Gagal mengirim pesan.',
+    });
+  }
+});
+
+app.put('/api/parent-messages/mark-read', requireAuth, async (req: AuthedRequest, res) => {
+  const schema = z.object({ studentId: z.string().min(1) });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'studentId wajib diisi.' });
+    return;
+  }
+  try {
+    const admin = requireSupabaseAdmin();
+    const { db } = await loadFullDatabase(admin);
+    const student = await resolveStudentOrError(db, req.auth!, parsed.data.studentId, res);
+    if (!student) return;
+
+    const isParent = req.auth!.activeRole === 'ORANG_TUA';
+    await admin
+      .from('parent_messages')
+      .update(isParent ? { is_read_by_parent: true } : { is_read_by_teacher: true })
+      .eq('student_id', student.id);
+    res.json({ ok: true });
+  } catch (err) {
+    res.status(400).json({
+      error: err instanceof Error ? err.message : 'Gagal menandai pesan sudah dibaca.',
+    });
+  }
+});
+
+// =========================================================================
+// PERENCANAAN TEMA & RPPH (006): lesson_plans CRUD
+// =========================================================================
+const lessonPlanSchema = z.object({
+  id: z.string().optional(),
+  semesterId: z.string().min(1),
+  classId: z.string().nullable().optional(),
+  campus: z.enum(['SEMUA', 'PUSAT', 'CABANG_DUTA_BINTARO']).optional().default('SEMUA'),
+  planType: z.enum(['TEMA', 'RPPH']),
+  title: z.string().trim().min(2).max(160),
+  theme: z.string().trim().min(2).max(140),
+  subTheme: z.string().trim().max(140).optional().default(''),
+  weekNumber: z.number().int().min(1).max(52).nullable().optional(),
+  planDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
+  ageGroup: z.string().trim().max(60).optional().default(''),
+  adabFocus: z.string().trim().max(300).optional().default(''),
+  hafalanFocus: z.string().trim().max(300).optional().default(''),
+  objectives: z.string().trim().max(1200).optional().default(''),
+  materials: z.string().trim().max(800).optional().default(''),
+  openingActivity: z.string().trim().max(1500).optional().default(''),
+  coreActivity: z.string().trim().max(2500).optional().default(''),
+  closingActivity: z.string().trim().max(1500).optional().default(''),
+  assessmentPlan: z.string().trim().max(1000).optional().default(''),
+  status: z.enum(['DRAFT', 'SIAP', 'SELESAI']).optional().default('DRAFT'),
+});
+
+app.post(
+  '/api/lesson-plans',
+  requireAuth,
+  requireRoles('SUPER_ADMIN', 'KEPALA_SEKOLAH', 'GURU_KELAS', 'GURU_PENDAMPING'),
+  async (req: AuthedRequest, res) => {
+    const parsed = lessonPlanSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Data perencanaan Tema/RPPH belum lengkap atau tidak valid.' });
+      return;
+    }
+    try {
+      const admin = requireSupabaseAdmin();
+      const { db } = await loadFullDatabase(admin);
+      if (parsed.data.classId && !canAccessClass(db, req.auth!, parsed.data.classId)) {
+        res.status(403).json({ error: 'Anda tidak memiliki akses pada kelas ini.' });
+        return;
+      }
+      const id = parsed.data.id || makeId('lp');
+      const row = {
+        id,
+        semester_id: parsed.data.semesterId,
+        class_id: parsed.data.classId || null,
+        campus: parsed.data.campus,
+        plan_type: parsed.data.planType,
+        title: parsed.data.title,
+        theme: parsed.data.theme,
+        sub_theme: parsed.data.subTheme,
+        week_number: parsed.data.weekNumber ?? null,
+        plan_date: parsed.data.planDate || null,
+        age_group: parsed.data.ageGroup,
+        adab_focus: parsed.data.adabFocus,
+        hafalan_focus: parsed.data.hafalanFocus,
+        objectives: parsed.data.objectives,
+        materials: parsed.data.materials,
+        opening_activity: parsed.data.openingActivity,
+        core_activity: parsed.data.coreActivity,
+        closing_activity: parsed.data.closingActivity,
+        assessment_plan: parsed.data.assessmentPlan,
+        status: parsed.data.status,
+        created_by: req.auth!.userId,
+        created_by_name: req.auth!.fullName,
+      };
+      const up = await admin.from('lesson_plans').upsert(row).select('*').single();
+      if (up.error) {
+        if (isMissingTableError(up.error)) {
+          res.status(503).json({
+            error: 'Tabel perencanaan Tema & RPPH belum tersedia. Jalankan migrasi supabase/migrations/006_navigation_campus_rpph_admin_spmb.sql di SQL Editor Supabase.',
+          });
+          return;
+        }
+        throw new Error(up.error.message);
+      }
+      res.status(parsed.data.id ? 200 : 201).json(mapLessonPlan(up.data as Record<string, unknown>));
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Gagal menyimpan perencanaan Tema/RPPH.',
+      });
+    }
+  }
+);
+
+app.delete(
+  '/api/lesson-plans/:id',
+  requireAuth,
+  requireRoles('SUPER_ADMIN', 'KEPALA_SEKOLAH', 'GURU_KELAS'),
+  async (req: AuthedRequest, res) => {
+    try {
+      const admin = requireSupabaseAdmin();
+      const { db } = await loadFullDatabase(admin);
+      const cur = (db.lessonPlans ?? []).find((lp) => lp.id === String(req.params.id));
+      if (!cur) {
+        res.status(404).json({ error: 'Rencana pembelajaran tidak ditemukan.' });
+        return;
+      }
+      if (cur.classId && !canAccessClass(db, req.auth!, cur.classId)) {
+        res.status(403).json({ error: 'Anda tidak memiliki akses menghapus rencana ini.' });
+        return;
+      }
+      const del = await admin.from('lesson_plans').delete().eq('id', cur.id);
+      assertDbOk('lesson_plans', del);
+      res.json({ ok: true });
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Gagal menghapus rencana pembelajaran.',
+      });
+    }
+  }
+);
+
+// =========================================================================
+// MODUL SPP & KEUANGAN (BENDAHARA / KEPSEK / SUPER_ADMIN; ORANG_TUA ANAK SENDIRI)
+// GURU & ADMIN_SPMB DIBLOKIR TOTAL DI SERVER & RLS (007_spp_billing.sql)
+// =========================================================================
+const sppFeeTypeSchema = z.object({
+  id: z.string().trim().max(120).optional(),
+  name: z.string().trim().min(2, 'Nama jenis biaya minimal 2 karakter.').max(120),
+  category: z
+    .enum(['SPP_BULANAN', 'UANG_GEDUNG', 'KEGIATAN', 'SERAGAM', 'BUKU', 'LAINNYA'])
+    .default('SPP_BULANAN'),
+  campus: z.enum(['SEMUA', 'PUSAT', 'CABANG_DUTA_BINTARO']).default('SEMUA'),
+  amount: z.coerce.number().int().min(0, 'Nominal tidak boleh negatif.').max(100_000_000),
+  billingCycle: z.enum(['BULANAN', 'SEKALI', 'SEMESTER']).default('BULANAN'),
+  description: z.string().trim().max(400).optional().default(''),
+  isActive: z.boolean().optional().default(true),
+});
+
+app.post(
+  '/api/spp/fee-types',
+  requireAuth,
+  requireRoles('SUPER_ADMIN', 'KEPALA_SEKOLAH', 'BENDAHARA'),
+  async (req: AuthedRequest, res) => {
+    try {
+      const parsed = sppFeeTypeSchema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Data jenis biaya tidak valid.' });
+        return;
+      }
+      const admin = requireSupabaseAdmin();
+      const id = parsed.data.id?.trim() || makeId('fee');
+      const row = {
+        id,
+        name: parsed.data.name,
+        category: parsed.data.category,
+        campus: parsed.data.campus,
+        amount: parsed.data.amount,
+        billing_cycle: parsed.data.billingCycle,
+        description: parsed.data.description,
+        is_active: parsed.data.isActive,
+        created_by: req.auth!.userId,
+      };
+      const up = await admin.from('spp_fee_types').upsert(row).select('*').single();
+      if (up.error) {
+        if (isMissingTableError(up.error)) {
+          res.status(503).json({
+            error: 'Tabel SPP belum tersedia. Jalankan migrasi supabase/migrations/007_spp_billing.sql di SQL Editor Supabase.',
+          });
+          return;
+        }
+        throw new Error(up.error.message);
+      }
+      await appendAuditLogDb(admin, {
+        actorId: req.auth!.userId,
+        actorName: req.auth!.fullName,
+        actorRole: req.auth!.activeRole,
+        action: parsed.data.id ? 'SPP_UPDATE_FEE_TYPE' : 'SPP_CREATE_FEE_TYPE',
+        entityType: 'SPP_FEE_TYPE',
+        entityId: id,
+        summary: `${parsed.data.id ? 'Memperbarui' : 'Menambah'} jenis biaya "${parsed.data.name}" (Rp ${parsed.data.amount.toLocaleString('id-ID')}).`,
+      });
+      res.status(parsed.data.id ? 200 : 201).json(mapSppFeeType(up.data as Record<string, unknown>));
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Gagal menyimpan jenis biaya.',
+      });
+    }
+  }
+);
+
+app.delete(
+  '/api/spp/fee-types/:id',
+  requireAuth,
+  requireRoles('SUPER_ADMIN', 'KEPALA_SEKOLAH', 'BENDAHARA'),
+  async (req: AuthedRequest, res) => {
+    try {
+      const admin = requireSupabaseAdmin();
+      const targetId = String(req.params.id);
+      const del = await admin.from('spp_fee_types').delete().eq('id', targetId).select('id, name').maybeSingle();
+      if (del.error) {
+        if (isMissingTableError(del.error)) {
+          res.status(503).json({
+            error: 'Tabel SPP belum tersedia. Jalankan migrasi supabase/migrations/007_spp_billing.sql di SQL Editor Supabase.',
+          });
+          return;
+        }
+        throw new Error(del.error.message);
+      }
+      if (!del.data) {
+        res.status(404).json({ error: 'Jenis biaya tidak ditemukan.' });
+        return;
+      }
+      await appendAuditLogDb(admin, {
+        actorId: req.auth!.userId,
+        actorName: req.auth!.fullName,
+        actorRole: req.auth!.activeRole,
+        action: 'SPP_DELETE_FEE_TYPE',
+        entityType: 'SPP_FEE_TYPE',
+        entityId: targetId,
+        summary: `Menghapus jenis biaya "${String(del.data.name ?? targetId)}".`,
+      });
+      res.json({ ok: true });
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Gagal menghapus jenis biaya.',
+      });
+    }
+  }
+);
+
+const createSppInvoiceSchema = z.object({
+  studentId: z.string().trim().min(1, 'Murid wajib dipilih.'),
+  semesterId: z.string().trim().nullable().optional(),
+  feeTypeId: z.string().trim().nullable().optional(),
+  feeTypeName: z.string().trim().min(2).max(120).optional(),
+  billingMonth: z.coerce.number().int().min(1).max(12),
+  billingYear: z.coerce.number().int().min(2020).max(2100),
+  amount: z.coerce.number().int().min(0).max(100_000_000).optional(),
+  dueDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Tanggal jatuh tempo tidak valid.'),
+  note: z.string().trim().max(400).optional().default(''),
+});
+
+app.post(
+  '/api/spp/invoices',
+  requireAuth,
+  requireRoles('SUPER_ADMIN', 'KEPALA_SEKOLAH', 'BENDAHARA'),
+  async (req: AuthedRequest, res) => {
+    try {
+      const parsed = createSppInvoiceSchema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Data tagihan tidak valid.' });
+        return;
+      }
+      const admin = requireSupabaseAdmin();
+      const stuRes = await admin
+        .from('students')
+        .select('id, full_name, class_id, campus, parent_id')
+        .eq('id', parsed.data.studentId)
+        .maybeSingle();
+      if (stuRes.error || !stuRes.data) {
+        res.status(404).json({ error: 'Murid tidak ditemukan.' });
+        return;
+      }
+
+      let feeTypeName = parsed.data.feeTypeName?.trim() || 'SPP Bulanan';
+      let amount = parsed.data.amount ?? 0;
+      let resolvedFeeTypeId: string | null = null;
+      if (parsed.data.feeTypeId) {
+        const feeRes = await admin
+          .from('spp_fee_types')
+          .select('id, name, amount')
+          .eq('id', parsed.data.feeTypeId)
+          .maybeSingle();
+        if (feeRes.error && isMissingTableError(feeRes.error)) {
+          res.status(503).json({
+            error: 'Tabel SPP belum tersedia. Jalankan migrasi supabase/migrations/007_spp_billing.sql di SQL Editor Supabase.',
+          });
+          return;
+        }
+        if (feeRes.data) {
+          resolvedFeeTypeId = String(feeRes.data.id);
+          feeTypeName = parsed.data.feeTypeName?.trim() || String(feeRes.data.name);
+          if (parsed.data.amount === undefined) {
+            amount = Math.max(0, Math.round(Number(feeRes.data.amount ?? 0)));
+          }
+        }
+      }
+
+      const stuCampus =
+        String(stuRes.data.campus ?? '').toUpperCase() === 'CABANG_DUTA_BINTARO'
+          ? 'CABANG_DUTA_BINTARO'
+          : 'PUSAT';
+      const invId = makeId('inv');
+      const invoiceNumber = makeSppInvoiceNumber(parsed.data.billingYear, parsed.data.billingMonth);
+
+      const ins = await admin
+        .from('spp_invoices')
+        .insert({
+          id: invId,
+          invoice_number: invoiceNumber,
+          student_id: stuRes.data.id,
+          class_id: stuRes.data.class_id,
+          campus: stuCampus,
+          semester_id: parsed.data.semesterId || null,
+          fee_type_id: resolvedFeeTypeId,
+          fee_type_name: feeTypeName,
+          billing_month: parsed.data.billingMonth,
+          billing_year: parsed.data.billingYear,
+          amount,
+          due_date: parsed.data.dueDate,
+          status: 'BELUM_BAYAR',
+          created_by: req.auth!.userId,
+          created_by_name: req.auth!.fullName,
+        })
+        .select('*')
+        .single();
+
+      if (ins.error) {
+        if (isMissingTableError(ins.error)) {
+          res.status(503).json({
+            error: 'Tabel SPP belum tersedia. Jalankan migrasi supabase/migrations/007_spp_billing.sql di SQL Editor Supabase.',
+          });
+          return;
+        }
+        if (ins.error.code === '23505') {
+          res.status(409).json({
+            error: 'Tagihan aktif untuk murid, jenis biaya, dan bulan tersebut sudah ada.',
+          });
+          return;
+        }
+        throw new Error(ins.error.message);
+      }
+
+      await appendSppStatusLog(admin, {
+        invoiceId: invId,
+        studentId: String(stuRes.data.id),
+        action: 'CREATE_INVOICE',
+        previousStatus: '',
+        newStatus: 'BELUM_BAYAR',
+        note:
+          parsed.data.note ||
+          `Tagihan ${feeTypeName} periode ${parsed.data.billingMonth}/${parsed.data.billingYear} sebesar Rp ${amount.toLocaleString('id-ID')}.`,
+        actorId: req.auth!.userId,
+        actorName: req.auth!.fullName,
+        actorRole: req.auth!.activeRole,
+      });
+
+      await appendAuditLogDb(admin, {
+        actorId: req.auth!.userId,
+        actorName: req.auth!.fullName,
+        actorRole: req.auth!.activeRole,
+        action: 'SPP_CREATE_INVOICE',
+        entityType: 'SPP_INVOICE',
+        entityId: invId,
+        summary: `Membuat tagihan ${invoiceNumber} (${feeTypeName}) untuk ${String(stuRes.data.full_name)} Rp ${amount.toLocaleString('id-ID')}.`,
+      });
+
+      if (stuRes.data.parent_id) {
+        await admin.from('notifications').insert({
+          id: makeId('notif'),
+          title: `Tagihan SPP Baru — ${feeTypeName}`,
+          message: `Tagihan ${invoiceNumber} sebesar Rp ${amount.toLocaleString('id-ID')} jatuh tempo ${parsed.data.dueDate}.`,
+          type: 'INFO',
+          target_role: 'ORANG_TUA',
+          student_id: stuRes.data.id,
+        });
+      }
+
+      res.status(201).json(mapSppInvoice(ins.data as Record<string, unknown>));
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Gagal membuat tagihan SPP.',
+      });
+    }
+  }
+);
+
+const generateSppSchema = z.object({
+  feeTypeId: z.string().trim().min(1, 'Pilih jenis biaya terlebih dahulu.'),
+  semesterId: z.string().trim().nullable().optional(),
+  billingMonth: z.coerce.number().int().min(1).max(12),
+  billingYear: z.coerce.number().int().min(2020).max(2100),
+  dueDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Tanggal jatuh tempo tidak valid.'),
+  campus: z.enum(['SEMUA', 'PUSAT', 'CABANG_DUTA_BINTARO']).optional().default('SEMUA'),
+  classId: z.string().trim().optional().default(''),
+  overrideAmount: z.coerce.number().int().min(0).max(100_000_000).optional(),
+});
+
+app.post(
+  '/api/spp/invoices/generate',
+  requireAuth,
+  requireRoles('SUPER_ADMIN', 'KEPALA_SEKOLAH', 'BENDAHARA'),
+  async (req: AuthedRequest, res) => {
+    try {
+      const parsed = generateSppSchema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Parameter generate tagihan tidak valid.' });
+        return;
+      }
+      const admin = requireSupabaseAdmin();
+      const feeRes = await admin
+        .from('spp_fee_types')
+        .select('*')
+        .eq('id', parsed.data.feeTypeId)
+        .maybeSingle();
+      if (feeRes.error) {
+        if (isMissingTableError(feeRes.error)) {
+          res.status(503).json({
+            error: 'Tabel SPP belum tersedia. Jalankan migrasi supabase/migrations/007_spp_billing.sql di SQL Editor Supabase.',
+          });
+          return;
+        }
+        throw new Error(feeRes.error.message);
+      }
+      if (!feeRes.data) {
+        res.status(404).json({ error: 'Jenis biaya tidak ditemukan.' });
+        return;
+      }
+
+      const feeName = String(feeRes.data.name);
+      const feeAmount =
+        parsed.data.overrideAmount !== undefined
+          ? parsed.data.overrideAmount
+          : Math.max(0, Math.round(Number(feeRes.data.amount ?? 0)));
+
+      let stuQuery = admin
+        .from('students')
+        .select('id, full_name, class_id, campus, status, parent_id')
+        .eq('status', 'AKTIF');
+      if (parsed.data.classId) {
+        stuQuery = stuQuery.eq('class_id', parsed.data.classId);
+      }
+      const stuRes = await stuQuery;
+      if (stuRes.error) throw new Error(stuRes.error.message);
+
+      const targetStudents = (stuRes.data ?? []).filter((s) => {
+        const campus =
+          String(s.campus ?? '').toUpperCase() === 'CABANG_DUTA_BINTARO'
+            ? 'CABANG_DUTA_BINTARO'
+            : 'PUSAT';
+        if (parsed.data.campus !== 'SEMUA' && campus !== parsed.data.campus) return false;
+        const feeCampus = String(feeRes.data.campus ?? 'SEMUA').toUpperCase();
+        if (feeCampus !== 'SEMUA' && campus !== feeCampus) return false;
+        return true;
+      });
+
+      const existingRes = await admin
+        .from('spp_invoices')
+        .select('student_id')
+        .eq('fee_type_id', parsed.data.feeTypeId)
+        .eq('billing_year', parsed.data.billingYear)
+        .eq('billing_month', parsed.data.billingMonth)
+        .neq('status', 'DIBATALKAN');
+      if (existingRes.error && !isMissingTableError(existingRes.error)) {
+        throw new Error(existingRes.error.message);
+      }
+      const existingIds = new Set((existingRes.data ?? []).map((r) => String(r.student_id)));
+
+      let createdCount = 0;
+      let skippedCount = 0;
+
+      for (const stu of targetStudents) {
+        const sid = String(stu.id);
+        if (existingIds.has(sid)) {
+          skippedCount++;
+          continue;
+        }
+        const stuCampus =
+          String(stu.campus ?? '').toUpperCase() === 'CABANG_DUTA_BINTARO'
+            ? 'CABANG_DUTA_BINTARO'
+            : 'PUSAT';
+        const invId = makeId('inv');
+        const invoiceNumber = makeSppInvoiceNumber(parsed.data.billingYear, parsed.data.billingMonth);
+        const ins = await admin.from('spp_invoices').insert({
+          id: invId,
+          invoice_number: invoiceNumber,
+          student_id: sid,
+          class_id: String(stu.class_id),
+          campus: stuCampus,
+          semester_id: parsed.data.semesterId || null,
+          fee_type_id: parsed.data.feeTypeId,
+          fee_type_name: feeName,
+          billing_month: parsed.data.billingMonth,
+          billing_year: parsed.data.billingYear,
+          amount: feeAmount,
+          due_date: parsed.data.dueDate,
+          status: 'BELUM_BAYAR',
+          created_by: req.auth!.userId,
+          created_by_name: req.auth!.fullName,
+        });
+        if (!ins.error) {
+          createdCount++;
+          await appendSppStatusLog(admin, {
+            invoiceId: invId,
+            studentId: sid,
+            action: 'GENERATE_MONTHLY',
+            previousStatus: '',
+            newStatus: 'BELUM_BAYAR',
+            note: `Generate massal ${feeName} periode ${parsed.data.billingMonth}/${parsed.data.billingYear}.`,
+            actorId: req.auth!.userId,
+            actorName: req.auth!.fullName,
+            actorRole: req.auth!.activeRole,
+          });
+        } else if (ins.error.code === '23505') {
+          skippedCount++;
+        } else {
+          throw new Error(ins.error.message);
+        }
+      }
+
+      await appendAuditLogDb(admin, {
+        actorId: req.auth!.userId,
+        actorName: req.auth!.fullName,
+        actorRole: req.auth!.activeRole,
+        action: 'SPP_GENERATE_MONTHLY',
+        entityType: 'SPP_INVOICE',
+        entityId: `${parsed.data.feeTypeId}-${parsed.data.billingYear}-${parsed.data.billingMonth}`,
+        summary: `Generate tagihan ${feeName} (${parsed.data.billingMonth}/${parsed.data.billingYear}): ${createdCount} dibuat, ${skippedCount} dilewati (sudah ada).`,
+      });
+
+      res.json({ createdCount, skippedCount, totalTargets: targetStudents.length });
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Gagal membuat tagihan bulanan massal.',
+      });
+    }
+  }
+);
+
+const uploadSppProofSchema = z.object({
+  proofDataUrl: z.string().min(20, 'File bukti pembayaran wajib dipilih.'),
+  paymentDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Tanggal bayar tidak valid.'),
+  paymentMethod: z.string().trim().min(2).max(60).optional().default('Transfer Bank'),
+  proofNote: z.string().trim().max(400).optional().default(''),
+});
+
+app.post(
+  '/api/spp/invoices/:id/proof',
+  requireAuth,
+  requireRoles('SUPER_ADMIN', 'KEPALA_SEKOLAH', 'BENDAHARA', 'ORANG_TUA'),
+  async (req: AuthedRequest, res) => {
+    try {
+      const parsed = uploadSppProofSchema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Data bukti bayar tidak valid.' });
+        return;
+      }
+
+      const admin = requireSupabaseAdmin();
+      const invId = String(req.params.id);
+      const invRes = await admin.from('spp_invoices').select('*').eq('id', invId).maybeSingle();
+      if (invRes.error) {
+        if (isMissingTableError(invRes.error)) {
+          res.status(503).json({
+            error: 'Tabel SPP belum tersedia. Jalankan migrasi supabase/migrations/007_spp_billing.sql di SQL Editor Supabase.',
+          });
+          return;
+        }
+        throw new Error(invRes.error.message);
+      }
+      if (!invRes.data) {
+        res.status(404).json({ error: 'Tagihan tidak ditemukan.' });
+        return;
+      }
+
+      const studentId = String(invRes.data.student_id);
+      // STRICT ownership check for ORANG_TUA
+      if (req.auth!.activeRole === 'ORANG_TUA') {
+        const stuRes = await admin
+          .from('students')
+          .select('id, parent_id')
+          .eq('id', studentId)
+          .maybeSingle();
+        if (!stuRes.data || !req.auth!.parentId || stuRes.data.parent_id !== req.auth!.parentId) {
+          res.status(403).json({ error: 'Anda hanya dapat mengunggah bukti bayar untuk tagihan ananda sendiri.' });
+          return;
+        }
+      }
+
+      const prevStatus = String(invRes.data.status);
+      if (prevStatus === 'LUNAS' || prevStatus === 'DIBATALKAN') {
+        res.status(400).json({ error: 'Tagihan yang sudah lunas atau dibatalkan tidak dapat diubah buktinya.' });
+        return;
+      }
+
+      // Reuse strict MIME + <= 3MB + magic-bytes validator
+      const doc = parseAndValidateSpmbDocument(parsed.data.proofDataUrl, 'Bukti Pembayaran');
+      const uploaded = await uploadSppProofFile(admin, studentId, invId, doc);
+
+      const upd = await admin
+        .from('spp_invoices')
+        .update({
+          status: 'MENUNGGU_VERIFIKASI',
+          payment_method: parsed.data.paymentMethod,
+          payment_date: parsed.data.paymentDate,
+          proof_file_ref: uploaded.storageRef,
+          proof_file_name: uploaded.fileName,
+          proof_mime_type: uploaded.mimeType,
+          proof_uploaded_at: new Date().toISOString(),
+          proof_uploaded_by: req.auth!.userId,
+          proof_note: parsed.data.proofNote,
+        })
+        .eq('id', invId)
+        .select('*')
+        .single();
+      if (upd.error) throw new Error(upd.error.message);
+
+      await appendSppStatusLog(admin, {
+        invoiceId: invId,
+        studentId,
+        action: 'UPLOAD_PROOF',
+        previousStatus: prevStatus,
+        newStatus: 'MENUNGGU_VERIFIKASI',
+        note: parsed.data.proofNote || `Bukti transfer (${parsed.data.paymentMethod}) diunggah.`,
+        actorId: req.auth!.userId,
+        actorName: req.auth!.fullName,
+        actorRole: req.auth!.activeRole,
+      });
+
+      await appendAuditLogDb(admin, {
+        actorId: req.auth!.userId,
+        actorName: req.auth!.fullName,
+        actorRole: req.auth!.activeRole,
+        action: 'SPP_UPLOAD_PROOF',
+        entityType: 'SPP_INVOICE',
+        entityId: invId,
+        summary: `Bukti bayar tagihan ${String(invRes.data.invoice_number)} diunggah oleh ${req.auth!.fullName}.`,
+      });
+
+      await admin.from('notifications').insert({
+        id: makeId('notif'),
+        title: `Bukti Bayar Menunggu Verifikasi`,
+        message: `Tagihan ${String(invRes.data.invoice_number)} telah memiliki bukti bayar baru untuk diverifikasi.`,
+        type: 'INFO',
+        target_role: 'BENDAHARA',
+        student_id: studentId,
+      });
+
+      res.json(mapSppInvoice(upd.data as Record<string, unknown>));
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Gagal mengunggah bukti pembayaran.',
+      });
+    }
+  }
+);
+
+app.get(
+  '/api/spp/invoices/:id/proof-url',
+  requireAuth,
+  requireRoles('SUPER_ADMIN', 'KEPALA_SEKOLAH', 'BENDAHARA', 'ORANG_TUA'),
+  async (req: AuthedRequest, res) => {
+    try {
+      res.setHeader('Cache-Control', 'no-store');
+      const admin = requireSupabaseAdmin();
+      const invId = String(req.params.id);
+      const invRes = await admin
+        .from('spp_invoices')
+        .select('id, student_id, proof_file_ref, proof_file_name, proof_mime_type')
+        .eq('id', invId)
+        .maybeSingle();
+      if (invRes.error || !invRes.data) {
+        res.status(404).json({ error: 'Tagihan tidak ditemukan.' });
+        return;
+      }
+
+      if (req.auth!.activeRole === 'ORANG_TUA') {
+        const stuRes = await admin
+          .from('students')
+          .select('id, parent_id')
+          .eq('id', String(invRes.data.student_id))
+          .maybeSingle();
+        if (!stuRes.data || !req.auth!.parentId || stuRes.data.parent_id !== req.auth!.parentId) {
+          res.status(403).json({ error: 'Akses ditolak.' });
+          return;
+        }
+      }
+
+      const proofRef = String(invRes.data.proof_file_ref ?? '');
+      if (!proofRef) {
+        res.status(404).json({ error: 'Belum ada bukti bayar pada tagihan ini.' });
+        return;
+      }
+      const signedUrl = await createSppProofSignedUrl(admin, proofRef, 300);
+      if (!signedUrl) {
+        res.status(404).json({ error: 'Tidak dapat membuat tautan sementara bukti bayar.' });
+        return;
+      }
+      res.json({
+        signedUrl,
+        fileName: String(invRes.data.proof_file_name ?? 'bukti-bayar'),
+        mimeType: String(invRes.data.proof_mime_type ?? ''),
+      });
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Gagal mengakses bukti pembayaran.',
+      });
+    }
+  }
+);
+
+const verifySppSchema = z.object({
+  status: z.enum(['LUNAS', 'DITOLAK', 'BELUM_BAYAR', 'DIBATALKAN']),
+  note: z.string().trim().max(400).optional().default(''),
+  paymentDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  paymentMethod: z.string().trim().max(60).optional(),
+});
+
+app.post(
+  '/api/spp/invoices/:id/verify',
+  requireAuth,
+  requireRoles('SUPER_ADMIN', 'KEPALA_SEKOLAH', 'BENDAHARA'),
+  async (req: AuthedRequest, res) => {
+    try {
+      const parsed = verifySppSchema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Data verifikasi tidak valid.' });
+        return;
+      }
+
+      const admin = requireSupabaseAdmin();
+      const invId = String(req.params.id);
+      const invRes = await admin.from('spp_invoices').select('*').eq('id', invId).maybeSingle();
+      if (invRes.error) {
+        if (isMissingTableError(invRes.error)) {
+          res.status(503).json({
+            error: 'Tabel SPP belum tersedia. Jalankan migrasi supabase/migrations/007_spp_billing.sql di SQL Editor Supabase.',
+          });
+          return;
+        }
+        throw new Error(invRes.error.message);
+      }
+      if (!invRes.data) {
+        res.status(404).json({ error: 'Tagihan tidak ditemukan.' });
+        return;
+      }
+
+      const prevStatus = String(invRes.data.status);
+      const nextStatus = parsed.data.status;
+      if (nextStatus === 'DITOLAK' && parsed.data.note.trim().length < 3) {
+        res.status(400).json({ error: 'Tuliskan alasan singkat penolakan bukti bayar.' });
+        return;
+      }
+
+      const actionMap: Record<typeof nextStatus, string> = {
+        LUNAS: 'VERIFY_PAID',
+        DITOLAK: 'REJECT_PROOF',
+        BELUM_BAYAR: 'MARK_UNPAID',
+        DIBATALKAN: 'CANCEL_INVOICE',
+      };
+
+      const updPayload: Record<string, unknown> = {
+        status: nextStatus,
+        verified_by: req.auth!.userId,
+        verified_by_name: req.auth!.fullName,
+        verified_at: new Date().toISOString(),
+        verification_note: parsed.data.note,
+      };
+      if (nextStatus === 'LUNAS' && !invRes.data.payment_date) {
+        updPayload.payment_date = parsed.data.paymentDate ?? new Date().toISOString().slice(0, 10);
+      } else if (parsed.data.paymentDate) {
+        updPayload.payment_date = parsed.data.paymentDate;
+      }
+      if (parsed.data.paymentMethod) {
+        updPayload.payment_method = parsed.data.paymentMethod;
+      }
+
+      const upd = await admin
+        .from('spp_invoices')
+        .update(updPayload)
+        .eq('id', invId)
+        .select('*')
+        .single();
+      if (upd.error) throw new Error(upd.error.message);
+
+      const studentId = String(invRes.data.student_id);
+      await appendSppStatusLog(admin, {
+        invoiceId: invId,
+        studentId,
+        action: actionMap[nextStatus],
+        previousStatus: prevStatus,
+        newStatus: nextStatus,
+        note: parsed.data.note || `Status diubah dari ${prevStatus} ke ${nextStatus}.`,
+        actorId: req.auth!.userId,
+        actorName: req.auth!.fullName,
+        actorRole: req.auth!.activeRole,
+      });
+
+      await appendAuditLogDb(admin, {
+        actorId: req.auth!.userId,
+        actorName: req.auth!.fullName,
+        actorRole: req.auth!.activeRole,
+        action: `SPP_${actionMap[nextStatus]}`,
+        entityType: 'SPP_INVOICE',
+        entityId: invId,
+        summary: `Tagihan ${String(invRes.data.invoice_number)}: ${prevStatus} → ${nextStatus}${parsed.data.note ? ` (${parsed.data.note})` : ''}.`,
+      });
+
+      if (nextStatus === 'LUNAS' || nextStatus === 'DITOLAK') {
+        await admin.from('notifications').insert({
+          id: makeId('notif'),
+          title:
+            nextStatus === 'LUNAS'
+              ? `Pembayaran SPP Lunas — ${String(invRes.data.fee_type_name)}`
+              : `Bukti Pembayaran Perlu Diperbaiki`,
+          message:
+            nextStatus === 'LUNAS'
+              ? `Tagihan ${String(invRes.data.invoice_number)} telah diverifikasi lunas oleh ${req.auth!.fullName}.`
+              : `Bukti bayar ${String(invRes.data.invoice_number)} ditolak: ${parsed.data.note}. Mohon unggah ulang.`,
+          type: nextStatus === 'LUNAS' ? 'SUCCESS' : 'WARNING',
+          target_role: 'ORANG_TUA',
+          student_id: studentId,
+        });
+      }
+
+      res.json(mapSppInvoice(upd.data as Record<string, unknown>));
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Gagal memperbarui status tagihan.',
+      });
+    }
+  }
+);
+
 export default app;
+
+

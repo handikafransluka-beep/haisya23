@@ -33,8 +33,8 @@ import {
   getMergedAttendanceRecords,
   getStudentAttendanceSummary,
 } from '../lib/attendance';
-import { DEFAULT_PRINCIPAL_NAME, formatDateId } from '../lib/constants';
-import type { AttendanceStatus } from '../types';
+import { CAMPUS_OPTIONS, DEFAULT_PRINCIPAL_NAME, formatDateId, getCampusShortLabel } from '../lib/constants';
+import type { AttendanceStatus, CampusCode } from '../types';
 import { Banner, Button, EmptyState, Modal, PageHeader, inputCls, selectCls } from './ui';
 
 interface AttendanceViewProps {
@@ -133,15 +133,24 @@ interface DraftEntry {
 export function AttendanceView({ data, activeSemesterId, onRefresh }: AttendanceViewProps) {
   const today = getLocalToday();
   const [tab, setTab] = useState<'daily' | 'recap'>('daily');
+  const [campusFilter, setCampusFilter] = useState<'ALL' | CampusCode>('ALL');
   const [selectedDate, setSelectedDate] = useState(today);
   const activeClasses = useMemo(
     () =>
       data.classes.filter(
-        (c) => c.isActive && data.students.some((s) => s.classId === c.id && s.status === 'AKTIF')
+        (c) =>
+          c.isActive &&
+          (campusFilter === 'ALL' || (c.campus ?? 'PUSAT') === campusFilter) &&
+          data.students.some((s) => s.classId === c.id && s.status === 'AKTIF')
       ),
-    [data.classes, data.students]
+    [data.classes, data.students, campusFilter]
   );
   const [selectedClassId, setSelectedClassId] = useState(activeClasses[0]?.id ?? data.classes[0]?.id ?? '');
+  useEffect(() => {
+    if (activeClasses.length > 0 && !activeClasses.some((c) => c.id === selectedClassId)) {
+      setSelectedClassId(activeClasses[0].id);
+    }
+  }, [activeClasses, selectedClassId]);
   const [banner, setBanner] = useState<{ type: 'error' | 'success'; msg: string } | null>(null);
   const [saving, setSaving] = useState(false);
   const [confirmModalOpen, setConfirmModalOpen] = useState(false);
@@ -322,14 +331,16 @@ export function AttendanceView({ data, activeSemesterId, onRefresh }: Attendance
   }, [recapPreset, recapStart, recapEnd, today]);
 
   const recapRecords = useMemo(() => {
+    const classCampusMap = new Map(data.classes.map((c) => [c.id, c.campus ?? 'PUSAT']));
     return mergedRecords.filter((r) => {
       if (recapPreset === 'semester' && r.semesterId !== activeSemesterId) return false;
       if (effectiveRange.start && r.date < effectiveRange.start) return false;
       if (effectiveRange.end && r.date > effectiveRange.end) return false;
+      if (campusFilter !== 'ALL' && classCampusMap.get(r.classId) !== campusFilter) return false;
       if (recapClassId !== 'ALL' && r.classId !== recapClassId) return false;
       return true;
     });
-  }, [mergedRecords, recapPreset, activeSemesterId, effectiveRange, recapClassId]);
+  }, [mergedRecords, data.classes, recapPreset, activeSemesterId, effectiveRange, campusFilter, recapClassId]);
 
   const recapDates = useMemo(() => {
     const set = new Set(recapRecords.map((r) => r.date));
@@ -341,6 +352,7 @@ export function AttendanceView({ data, activeSemesterId, onRefresh }: Attendance
     return data.students
       .filter((s) => {
         if (s.status !== 'AKTIF') return false;
+        if (campusFilter !== 'ALL' && (s.campus ?? 'PUSAT') !== campusFilter) return false;
         if (recapClassId !== 'ALL' && s.classId !== recapClassId) return false;
         if (q && !s.fullName.toLowerCase().includes(q) && !s.nickname.toLowerCase().includes(q)) {
           return false;
@@ -442,25 +454,44 @@ export function AttendanceView({ data, activeSemesterId, onRefresh }: Attendance
           <Banner type={banner.type} message={banner.msg} onDismiss={() => setBanner(null)} />
         )}
 
-        <div className="flex flex-wrap items-center gap-1 p-1 bg-[#F2EBDC] rounded-lg w-full sm:w-fit">
-          <button
-            type="button"
-            onClick={() => setTab('daily')}
-            className={`flex-1 sm:flex-none px-3.5 py-2 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
-              tab === 'daily' ? 'bg-white text-[#123D30] shadow-xs' : 'text-[#5B6860] hover:text-[#123D30]'
-            }`}
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+          <div className="flex flex-wrap items-center gap-1 p-1 bg-[#F2EBDC] rounded-lg w-full sm:w-fit">
+            <button
+              type="button"
+              onClick={() => setTab('daily')}
+              className={`flex-1 sm:flex-none px-3.5 py-2 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+                tab === 'daily' ? 'bg-white text-[#123D30] shadow-xs' : 'text-[#5B6860] hover:text-[#123D30]'
+              }`}
+            >
+              Absensi Kelas Hari Ini
+            </button>
+            <button
+              type="button"
+              onClick={() => setTab('recap')}
+              className={`flex-1 sm:flex-none px-3.5 py-2 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+                tab === 'recap' ? 'bg-white text-[#123D30] shadow-xs' : 'text-[#5B6860] hover:text-[#123D30]'
+              }`}
+            >
+              Rekap Absensi &amp; Cetak
+            </button>
+          </div>
+
+          <select
+            value={campusFilter}
+            onChange={(e) => {
+              setCampusFilter(e.target.value as 'ALL' | CampusCode);
+              setRecapClassId('ALL');
+            }}
+            className={`${selectCls} w-full sm:w-auto sm:min-w-[175px]`}
+            aria-label="Filter kampus"
           >
-            Absensi Kelas Hari Ini
-          </button>
-          <button
-            type="button"
-            onClick={() => setTab('recap')}
-            className={`flex-1 sm:flex-none px-3.5 py-2 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
-              tab === 'recap' ? 'bg-white text-[#123D30] shadow-xs' : 'text-[#5B6860] hover:text-[#123D30]'
-            }`}
-          >
-            Rekap Absensi &amp; Cetak
-          </button>
+            <option value="ALL">Semua Kampus</option>
+            {CAMPUS_OPTIONS.map((c) => (
+              <option key={c.value} value={c.value}>
+                {c.shortLabel}
+              </option>
+            ))}
+          </select>
         </div>
       </div>
 
@@ -780,7 +811,7 @@ export function AttendanceView({ data, activeSemesterId, onRefresh }: Attendance
                 <option value="ALL">Semua Kelas</option>
                 {activeClasses.map((c) => (
                   <option key={c.id} value={c.id}>
-                    {c.name}
+                    {c.name} ({getCampusShortLabel(c.campus)})
                   </option>
                 ))}
               </select>

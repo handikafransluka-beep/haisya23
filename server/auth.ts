@@ -8,6 +8,8 @@ export const MIN_PASSWORD_LENGTH = 10;
 export const VALID_ROLES: readonly UserRole[] = [
   'SUPER_ADMIN',
   'KEPALA_SEKOLAH',
+  'ADMIN_SPMB',
+  'BENDAHARA',
   'GURU_KELAS',
   'GURU_PENDAMPING',
   'ORANG_TUA',
