@@ -110,7 +110,7 @@ const DEFAULT_BOOT: BootstrapStatus = {
   schoolTagline: 'Aku Siap Masuk Sekolah',
   principalName: DEFAULT_PRINCIPAL_NAME,
   logoUrl: '/images/logo-haisya-sm.webp',
-  studentCount: 27,
+  studentCount: 0,
   indicatorCount: 93,
 };
 

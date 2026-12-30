@@ -226,7 +226,7 @@ create policy lesson_plans_select_staff on public.lesson_plans
   using (
     public.is_admin_or_principal()
     or (
-      public.is_teacher_role()
+      public.is_teacher()
       and (class_id is null or public.can_access_class(class_id))
     )
   );
@@ -236,7 +236,7 @@ create policy lesson_plans_insert_staff on public.lesson_plans
   with check (
     public.is_admin_or_principal()
     or (
-      public.is_teacher_role()
+      public.is_teacher()
       and (class_id is null or public.can_access_class(class_id))
     )
   );
@@ -246,14 +246,14 @@ create policy lesson_plans_update_staff on public.lesson_plans
   using (
     public.is_admin_or_principal()
     or (
-      public.is_teacher_role()
+      public.is_teacher()
       and (class_id is null or public.can_access_class(class_id))
     )
   )
   with check (
     public.is_admin_or_principal()
     or (
-      public.is_teacher_role()
+      public.is_teacher()
       and (class_id is null or public.can_access_class(class_id))
     )
   );

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Printer,
   Sparkles,
@@ -17,7 +17,7 @@ import {
   getStudentAttendanceSummary,
 } from '../lib/attendance';
 import { DEFAULT_PRINCIPAL_NAME, WORKFLOW_LABELS, formatDateId } from '../lib/constants';
-import type { ReportWorkflowStatus } from '../types';
+import type { ReportWorkflowStatus, SemesterReport } from '../types';
 import {
   Banner,
   Button,
@@ -146,10 +146,13 @@ export function SemesterReportView({
   const [banner, setBanner] = useState<{ type: 'error' | 'success'; msg: string } | null>(null);
   const [narrative, setNarrative] = useState('');
   const [homeRec, setHomeRec] = useState('');
+  const [localSavedReport, setLocalSavedReport] = useState<SemesterReport | null>(null);
+  const [confirmReplaceAi, setConfirmReplaceAi] = useState(false);
   const [aiLoading, setAiLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [transitionNote, setTransitionNote] = useState('');
+  const loadedContextRef = useRef<string>('');
 
   useEffect(() => {
     if (initialStudentId && data.students.some((s) => s.id === initialStudentId)) {
@@ -162,14 +165,39 @@ export function SemesterReportView({
   const sem = data.semesters.find((s) => s.id === activeSemesterId);
   const ay = data.academicYears.find((y) => y.id === sem?.academicYearId);
   const teacher = data.teachers.find((t) => t.id === cls?.homeroomTeacherId);
-  const report = data.semesterReports.find(
+  const serverReport = data.semesterReports.find(
     (r) => r.studentId === selectedStudentId && r.semesterId === activeSemesterId
   );
+  const report =
+    localSavedReport &&
+    localSavedReport.studentId === selectedStudentId &&
+    localSavedReport.semesterId === activeSemesterId &&
+    (!serverReport || (localSavedReport.updatedAt || '') >= (serverReport.updatedAt || ''))
+      ? localSavedReport
+      : serverReport;
+
+  const isDirty =
+    narrative !== (report?.narrative ?? '') ||
+    homeRec !== (report?.homeRecommendation ?? '');
+  const isDirtyRef = useRef(false);
+  isDirtyRef.current = isDirty;
 
   useEffect(() => {
-    setNarrative(report?.narrative ?? '');
-    setHomeRec(report?.homeRecommendation ?? '');
-  }, [report?.id, report?.narrative, report?.homeRecommendation, selectedStudentId]);
+    const contextKey = `${selectedStudentId}:${activeSemesterId}`;
+    const switchingContext = loadedContextRef.current !== contextKey;
+    if (switchingContext) {
+      loadedContextRef.current = contextKey;
+      setLocalSavedReport(null);
+      setConfirmReplaceAi(false);
+      setNarrative(serverReport?.narrative ?? '');
+      setHomeRec(serverReport?.homeRecommendation ?? '');
+      return;
+    }
+    if (!isDirtyRef.current) {
+      setNarrative(report?.narrative ?? '');
+      setHomeRec(report?.homeRecommendation ?? '');
+    }
+  }, [selectedStudentId, activeSemesterId, serverReport?.id, serverReport?.updatedAt, report?.narrative, report?.homeRecommendation]);
 
   const canEdit =
     data.activeRole === 'SUPER_ADMIN' ||
@@ -177,6 +205,8 @@ export function SemesterReportView({
     data.activeRole === 'GURU_KELAS';
   const canApprove =
     data.activeRole === 'SUPER_ADMIN' || data.activeRole === 'KEPALA_SEKOLAH';
+  const isAiLocked =
+    !canApprove && (report?.status === 'APPROVED' || report?.status === 'PUBLISHED');
 
   const getVal = (indicatorId: string) => {
     const base = data.baselineAssessments.find(
@@ -215,14 +245,29 @@ export function SemesterReportView({
     return getStudentAttendanceSummary(merged, selectedStudentId, activeSemesterId);
   }, [data, selectedStudentId, activeSemesterId]);
 
-  const handleGenerateAi = async () => {
-    if (!student) return;
+  const handleGenerateAi = async (skipConfirm = false) => {
+    if (!student || isAiLocked) return;
+    if (!skipConfirm && narrative.trim().length > 0) {
+      setConfirmReplaceAi(true);
+      return;
+    }
+    setConfirmReplaceAi(false);
     setAiLoading(true);
     setBanner(null);
     try {
       const res = await apiRequest<{
         narrative: string;
         homeRecommendation: string;
+        saved?: boolean;
+        savedAt?: string;
+        report?: SemesterReport;
+        contextStats?: {
+          indicators: number;
+          btq: number;
+          observations: number;
+          hafalan: number;
+          daily: number;
+        };
       }>('/api/ai/generate-narrative', {
         method: 'POST',
         body: JSON.stringify({
@@ -230,12 +275,23 @@ export function SemesterReportView({
           semesterId: activeSemesterId,
         }),
       });
+      if (res.report) {
+        setLocalSavedReport(res.report);
+      }
       setNarrative(res.narrative);
-      if (res.homeRecommendation) setHomeRec(res.homeRecommendation);
+      setHomeRec(res.homeRecommendation ?? '');
+      const stats = res.contextStats;
+      const sourceCount = stats
+        ? stats.indicators + stats.btq + stats.observations + stats.hafalan + stats.daily
+        : 0;
+      const statsText = sourceCount > 0 ? ` dari ${sourceCount} data aktual ananda` : '';
       setBanner({
         type: 'success',
-        msg: 'Draf narasi berhasil disusun dari data aktual anak. Silakan periksa, sunting bila perlu, lalu simpan dan ajukan review.',
+        msg: res.saved
+          ? `Draf narasi berhasil disusun${statsText} dan langsung tersimpan di Supabase. Silakan periksa, sunting bila perlu, lalu ajukan review.`
+          : `Draf narasi berhasil disusun${statsText}. Silakan tekan Simpan Draf untuk menyimpan ke database.`,
       });
+      await onRefresh();
     } catch (err) {
       setBanner({
         type: 'error',
@@ -251,7 +307,7 @@ export function SemesterReportView({
     setSaving(true);
     setBanner(null);
     try {
-      await apiRequest(`/api/semester-reports/${student.id}`, {
+      const saved = await apiRequest<SemesterReport>(`/api/semester-reports/${student.id}`, {
         method: 'PUT',
         body: JSON.stringify({
           semesterId: activeSemesterId,
@@ -261,12 +317,15 @@ export function SemesterReportView({
           note: transitionNote,
         }),
       });
+      setLocalSavedReport(saved);
+      setNarrative(saved.narrative);
+      setHomeRec(saved.homeRecommendation);
       setTransitionNote('');
       setBanner({
         type: 'success',
         msg: transitionTo
-          ? `Status raport diperbarui ke ${WORKFLOW_LABELS[transitionTo]}.`
-          : 'Narasi dan rekomendasi raport berhasil disimpan.',
+          ? `Status raport diperbarui ke ${WORKFLOW_LABELS[transitionTo]} dan tersimpan di Supabase.`
+          : 'Narasi dan rekomendasi raport berhasil disimpan ke Supabase.',
       });
       await onRefresh();
     } catch (err) {
@@ -385,7 +444,7 @@ export function SemesterReportView({
                   mode === 'preview' ? 'bg-white text-[#123D30] shadow-xs' : 'text-[#5B6860]'
                 }`}
               >
-                Preview A4 (10 Hal.)
+                Preview A4 (11 Hal.)
               </button>
             </div>
             <Button
@@ -411,19 +470,65 @@ export function SemesterReportView({
                   <p className="text-xs text-[#6B766F]">
                     Guru wajib memeriksa dan menyetujui narasi sebelum raport diterbitkan.
                   </p>
+                  <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px]">
+                    {isDirty ? (
+                      <span className="font-medium text-[#B45309]">
+                        Perubahan belum disimpan ke database
+                      </span>
+                    ) : report?.updatedAt ? (
+                      <span className="font-medium text-[#1D5C40]">
+                        Tersimpan di Supabase · {formatDateId(report.updatedAt)}
+                      </span>
+                    ) : (
+                      <span className="text-[#7A8780]">Belum ada draf tersimpan</span>
+                    )}
+                    {report?.sourceNarrativeOriginal && (
+                      <span className="text-[#6B766F]">· Draf AI awal tercatat</span>
+                    )}
+                  </div>
                 </div>
                 {canEdit && (
                   <Button
                     variant="gold"
                     size="sm"
-                    disabled={aiLoading}
-                    onClick={handleGenerateAi}
+                    disabled={aiLoading || isAiLocked}
+                    title={
+                      isAiLocked
+                        ? 'Raport sudah disahkan/diterbitkan dan tidak dapat ditimpa langsung.'
+                        : 'Susun draf narasi dari data aktual ananda dan simpan otomatis ke Supabase'
+                    }
+                    onClick={() => handleGenerateAi(false)}
                   >
                     <Sparkles className="w-4 h-4" />
-                    <span>{aiLoading ? 'Menyusun Narasi...' : 'Susun Narasi AI'}</span>
+                    <span>{aiLoading ? 'Menyusun & Menyimpan...' : 'Susun Narasi AI'}</span>
                   </Button>
                 )}
               </div>
+
+              {confirmReplaceAi && (
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-lg border border-[#E6D4AA] bg-[#FAF4E4] px-4 py-3 text-xs text-[#5B4514]">
+                  <span>
+                    Draf narasi saat ini akan diganti dengan susunan AI baru dan langsung disimpan ke Supabase. Lanjutkan?
+                  </span>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => setConfirmReplaceAi(false)}
+                    >
+                      Batal
+                    </Button>
+                    <Button
+                      variant="gold"
+                      size="sm"
+                      disabled={aiLoading}
+                      onClick={() => handleGenerateAi(true)}
+                    >
+                      Ya, Susun &amp; Simpan
+                    </Button>
+                  </div>
+                </div>
+              )}
 
               <Field label="Narasi Perkembangan Semester">
                 <textarea

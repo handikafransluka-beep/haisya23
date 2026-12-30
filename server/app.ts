@@ -21,7 +21,7 @@ import {
   verifySetupToken,
   type AuthedRequest,
 } from './auth.ts';
-import { generateStudentNarrative } from './gemini.ts';
+import { GeminiApiError, generateStudentNarrative } from './gemini.ts';
 import { generatePostgresMigrationSql } from './postgresSchemaSql.ts';
 import {
   DEFAULT_PRINCIPAL_NAME,
@@ -63,6 +63,7 @@ import {
   mapLessonPlan,
   mapMutabaahLog,
   mapParentMessage,
+  mapSemesterReport,
 } from './supabaseRepo.ts';
 
 import {
@@ -221,7 +222,7 @@ app.get('/api/auth/bootstrap-status', async (_req, res) => {
           masterCatalogSeedChecked = true;
         }
 
-        const [adminRes, schoolRes, stuCountRes, indCountRes] = await Promise.all([
+        const [adminRes, schoolRes, indCountRes] = await Promise.all([
       admin
         .from('profiles')
         .select('id', { count: 'exact' })
@@ -233,7 +234,6 @@ app.get('/api/auth/bootstrap-status', async (_req, res) => {
         .select('name, tagline, logo_url, principal_name')
         .limit(1)
         .maybeSingle(),
-      admin.from('students').select('id', { count: 'exact' }).limit(1),
       admin.from('indicators').select('id', { count: 'exact' }).limit(1),
     ]);
 
@@ -274,7 +274,7 @@ app.get('/api/auth/bootstrap-status', async (_req, res) => {
             String(schoolRes.data?.principal_name ?? '').trim() ||
             fallback.principalName,
           logoUrl: schoolRes.data?.logo_url ?? fallback.logoUrl,
-          studentCount: stuCountRes.count ?? 0,
+          studentCount: 0,
           indicatorCount: indCountRes.count ?? catalog.indicators.length,
           supabaseReady: true,
           setupConfigured: Boolean((process.env.SETUP_TOKEN ?? '').trim()),
@@ -1768,14 +1768,20 @@ app.post(
 
       const activeSem = db.semesters.find((s) => s.isActive) ?? db.semesters[0];
       if (activeSem) {
-        await admin.from('semester_reports').insert({
-          id: makeId('rep'),
-          student_id: id,
-          class_id: parsed.data.classId,
-          semester_id: activeSem.id,
-          version: 1,
-          status: 'DRAFT',
-        });
+        const initRep = await admin.from('semester_reports').upsert(
+          {
+            id: makeId('rep'),
+            student_id: id,
+            class_id: parsed.data.classId,
+            semester_id: activeSem.id,
+            version: 1,
+            status: 'DRAFT',
+          },
+          { onConflict: 'student_id,semester_id', ignoreDuplicates: true }
+        );
+        if (initRep.error) {
+          console.warn('[students] Gagal membuat draf raport awal:', initRep.error.message);
+        }
       }
 
       await appendAuditLogDb(admin, {
@@ -3078,11 +3084,24 @@ app.put(
       }
 
       const now = new Date().toISOString();
-      const existing = db.semesterReports.find(
-        (r) => r.studentId === student.id && r.semesterId === parsed.data.semesterId
-      );
+      // Fetch authoritative existing row from Supabase so we never overwrite PK id
+      const existingRes = await admin
+        .from('semester_reports')
+        .select('*')
+        .eq('student_id', student.id)
+        .eq('semester_id', parsed.data.semesterId)
+        .maybeSingle();
+      assertDbOk('semester_reports', existingRes);
+
+      const existing = existingRes.data
+        ? mapSemesterReport(existingRes.data as Record<string, unknown>)
+        : null;
       const report = existing
-        ? { ...existing }
+        ? {
+            ...existing,
+            approvalHistory: [...existing.approvalHistory],
+            archivedVersions: [...existing.archivedVersions],
+          }
         : {
             id: makeId('rep'),
             studentId: student.id,
@@ -3184,37 +3203,56 @@ app.put(
         });
       }
 
-      const up = await admin
-        .from('semester_reports')
-        .upsert(
-          {
+      const updateFields = {
+        class_id: student.classId,
+        teacher_id: report.teacherId,
+        version: report.version,
+        status: report.status,
+        narrative: report.narrative,
+        source_narrative_original: report.sourceNarrativeOriginal,
+        home_recommendation: report.homeRecommendation,
+        principal_approved_by: report.principalApprovedBy,
+        principal_approved_at: report.principalApprovedAt,
+        published_at: report.publishedAt,
+        parent_acknowledged_at: report.parentAcknowledgedAt,
+        parent_acknowledged_by: report.parentAcknowledgedBy,
+        domain_notes: report.domainNotes,
+        domain_recommendations: report.domainRecommendations,
+        approval_history: report.approvalHistory,
+        archived_versions: report.archivedVersions,
+      };
+
+      let savedRes;
+      if (existing) {
+        savedRes = await admin
+          .from('semester_reports')
+          .update(updateFields)
+          .eq('id', existing.id)
+          .select('*')
+          .single();
+      } else {
+        savedRes = await admin
+          .from('semester_reports')
+          .insert({
             id: report.id,
             student_id: report.studentId,
-            class_id: student.classId,
             semester_id: report.semesterId,
-            teacher_id: report.teacherId,
-            version: report.version,
-            status: report.status,
-            narrative: report.narrative,
-            source_narrative_original: report.sourceNarrativeOriginal,
-            home_recommendation: report.homeRecommendation,
-            principal_approved_by: report.principalApprovedBy,
-            principal_approved_at: report.principalApprovedAt,
-            published_at: report.publishedAt,
-            parent_acknowledged_at: report.parentAcknowledgedAt,
-            parent_acknowledged_by: report.parentAcknowledgedBy,
-            domain_notes: report.domainNotes,
-            domain_recommendations: report.domainRecommendations,
-            approval_history: report.approvalHistory,
-            archived_versions: report.archivedVersions,
-          },
-          { onConflict: 'student_id,semester_id' }
-        )
-        .select('*')
-        .single();
-      assertDbOk('semester_reports', up);
-      report.updatedAt = String(up.data.updated_at);
-      res.json(report);
+            ...updateFields,
+          })
+          .select('*')
+          .single();
+        if (savedRes.error && savedRes.error.code === '23505') {
+          savedRes = await admin
+            .from('semester_reports')
+            .update(updateFields)
+            .eq('student_id', report.studentId)
+            .eq('semester_id', report.semesterId)
+            .select('*')
+            .single();
+        }
+      }
+      assertDbOk('semester_reports', savedRes);
+      res.json(mapSemesterReport(savedRes.data as Record<string, unknown>));
     } catch (err) {
       res.status(400).json({
         error: err instanceof Error ? err.message : 'Gagal memperbarui raport semester.',
@@ -3273,11 +3311,39 @@ app.post(
 // =========================================================================
 // AI-ASSISTED NARRATIVE GENERATOR (NAME PLACEHOLDERS SENT TO GEMINI)
 // =========================================================================
+// Per-user sliding window rate limit for AI narrative generation (10 req / 5 min)
+const AI_RATE_WINDOW_MS = 5 * 60 * 1000;
+const AI_RATE_MAX = 10;
+const aiRateBuckets = new Map<string, number[]>();
+
+function checkAiRateLimit(userId: string): { allowed: boolean; retryAfterSec: number } {
+  const now = Date.now();
+  const hits = (aiRateBuckets.get(userId) ?? []).filter((t) => now - t < AI_RATE_WINDOW_MS);
+  if (hits.length >= AI_RATE_MAX) {
+    const oldest = hits[0] ?? now;
+    const retryAfterSec = Math.max(1, Math.ceil((AI_RATE_WINDOW_MS - (now - oldest)) / 1000));
+    aiRateBuckets.set(userId, hits);
+    return { allowed: false, retryAfterSec };
+  }
+  hits.push(now);
+  aiRateBuckets.set(userId, hits);
+  return { allowed: true, retryAfterSec: 0 };
+}
+
 app.post(
   '/api/ai/generate-narrative',
   requireAuth,
   requireRoles('SUPER_ADMIN', 'KEPALA_SEKOLAH', 'GURU_KELAS'),
   async (req: AuthedRequest, res) => {
+    const rl = checkAiRateLimit(req.auth!.userId);
+    if (!rl.allowed) {
+      res.setHeader('Retry-After', String(rl.retryAfterSec));
+      res.status(429).json({
+        error: `Permintaan penyusunan narasi AI terlalu sering. Silakan tunggu sekitar ${Math.ceil(rl.retryAfterSec / 60)} menit lalu coba lagi.`,
+      });
+      return;
+    }
+
     const schema = z.object({
       studentId: z.string().min(1),
       semesterId: z.string().min(1),
@@ -3297,6 +3363,36 @@ app.post(
         res
       );
       if (!student) return;
+      if (!canAccessClass(db, req.auth!, student.classId)) {
+        res.status(403).json({ error: 'Tidak memiliki akses ke kelas peserta didik ini.' });
+        return;
+      }
+
+      // Check existing report in Supabase before calling Gemini
+      const existingRes = await admin
+        .from('semester_reports')
+        .select('*')
+        .eq('student_id', student.id)
+        .eq('semester_id', parsed.data.semesterId)
+        .maybeSingle();
+      assertDbOk('semester_reports', existingRes);
+
+      const existing = existingRes.data
+        ? mapSemesterReport(existingRes.data as Record<string, unknown>)
+        : null;
+
+      if (
+        existing &&
+        (existing.status === 'APPROVED' || existing.status === 'PUBLISHED') &&
+        req.auth!.activeRole !== 'SUPER_ADMIN' &&
+        req.auth!.activeRole !== 'KEPALA_SEKOLAH'
+      ) {
+        res.status(409).json({
+          error:
+            'Raport sudah disahkan atau diterbitkan sehingga tidak dapat ditimpa langsung oleh AI. Minta Kepala Sekolah untuk meninjau kembali bila perlu perubahan.',
+        });
+        return;
+      }
 
       const cls = db.classes.find((c) => c.id === student.classId);
       const sem = db.semesters.find((s) => s.id === parsed.data.semesterId);
@@ -3328,13 +3424,62 @@ app.post(
         }
       }
 
-      const recentObservations = db.observations
+      const allStudentObs = db.observations
         .filter((o) => o.studentId === student.id)
-        .slice(0, 8)
+        .sort((a, b) => (b.observedAt || '').localeCompare(a.observedAt || ''));
+      const semObs = allStudentObs.filter((o) => o.semesterId === parsed.data.semesterId);
+      const recentObservations = (semObs.length > 0 ? semObs : allStudentObs)
+        .slice(0, 10)
         .map(
           (o) =>
-            `${o.observedAt.slice(0, 10)}: ${o.activity} — ${o.observedBehavior} (${o.assessmentValue})`
+            `${String(o.observedAt ?? '').slice(0, 10)}: ${o.activity} — ${o.observedBehavior} (${o.assessmentValue})`
         );
+
+      const hafalanFiltered = (db.hafalanRecords ?? [])
+        .filter(
+          (h) =>
+            h.studentId === student.id &&
+            (!h.semesterId || h.semesterId === parsed.data.semesterId)
+        )
+        .sort((a, b) => (b.recordedDate || '').localeCompare(a.recordedDate || ''))
+        .slice(0, 10);
+      const hafalanSummary = hafalanFiltered.map(
+        (h) =>
+          `${h.category} ${h.title}${h.targetRange ? ` (${h.targetRange})` : ''} — ${h.status}`
+      );
+
+      const dailyHighlights = (db.dailyReports ?? [])
+        .filter((d) => d.studentId === student.id)
+        .sort((a, b) => (b.date || '').localeCompare(a.date || ''))
+        .slice(0, 6)
+        .map((d) =>
+          [
+            d.date,
+            d.learningActivity && `Belajar: ${d.learningActivity}`,
+            d.worshipActivity && `Ibadah: ${d.worshipActivity}`,
+            d.behavior && `Adab: ${d.behavior}`,
+          ]
+            .filter(Boolean)
+            .join(' | ')
+        )
+        .filter((line) => line.length > 10);
+
+      const totalEvidenceCount =
+        strengths.length +
+        developing.length +
+        needsSupport.length +
+        btqSummary.length +
+        recentObservations.length +
+        hafalanSummary.length +
+        dailyHighlights.length;
+
+      if (totalEvidenceCount === 0) {
+        res.status(400).json({
+          error:
+            'Data asesmen, observasi, hafalan, maupun cerita harian untuk peserta didik ini belum tersedia. Silakan lengkapi minimal satu penilaian terlebih dahulu agar narasi tetap faktual.',
+        });
+        return;
+      }
 
       const result = await generateStudentNarrative({
         studentName: student.fullName,
@@ -3346,12 +3491,92 @@ app.post(
         needsSupport: needsSupport.slice(0, 15),
         btqSummary,
         recentObservations,
+        hafalanSummary,
+        dailyHighlights,
         specialNote: student.specialNote,
       });
-      res.json(result);
+
+      // Persist AI draft straight to Supabase public.semester_reports
+      const nextHomeRec =
+        result.homeRecommendation || existing?.homeRecommendation || '';
+      const persistFields = {
+        class_id: student.classId,
+        teacher_id: existing?.teacherId ?? req.auth!.teacherId ?? null,
+        narrative: result.narrative,
+        source_narrative_original: result.narrative,
+        home_recommendation: nextHomeRec,
+      };
+
+      let saveRes;
+      if (existing) {
+        saveRes = await admin
+          .from('semester_reports')
+          .update(persistFields)
+          .eq('id', existing.id)
+          .select('*')
+          .single();
+      } else {
+        const newId = makeId('rep');
+        saveRes = await admin
+          .from('semester_reports')
+          .insert({
+            id: newId,
+            student_id: student.id,
+            semester_id: parsed.data.semesterId,
+            version: 1,
+            status: 'DRAFT',
+            domain_notes: {},
+            domain_recommendations: {},
+            approval_history: [],
+            archived_versions: [],
+            ...persistFields,
+          })
+          .select('*')
+          .single();
+        if (saveRes.error && saveRes.error.code === '23505') {
+          saveRes = await admin
+            .from('semester_reports')
+            .update(persistFields)
+            .eq('student_id', student.id)
+            .eq('semester_id', parsed.data.semesterId)
+            .select('*')
+            .single();
+        }
+      }
+      assertDbOk('semester_reports', saveRes);
+      const savedReport = mapSemesterReport(saveRes.data as Record<string, unknown>);
+
+      await appendAuditLogDb(admin, {
+        actorId: req.auth!.userId,
+        actorName: req.auth!.fullName,
+        actorRole: req.auth!.activeRole,
+        action: 'AI_GENERATE_NARRATIVE',
+        entityType: 'SEMESTER_REPORT',
+        entityId: savedReport.id,
+        summary: `Draf narasi AI disusun dan disimpan ke Supabase (${totalEvidenceCount} sumber data aktual).`,
+      });
+
+      res.json({
+        narrative: savedReport.narrative,
+        homeRecommendation: savedReport.homeRecommendation,
+        saved: true,
+        savedAt: savedReport.updatedAt,
+        report: savedReport,
+        contextStats: {
+          indicators: strengths.length + developing.length + needsSupport.length,
+          btq: btqSummary.length,
+          observations: recentObservations.length,
+          hafalan: hafalanSummary.length,
+          daily: dailyHighlights.length,
+        },
+      });
     } catch (err) {
+      if (err instanceof GeminiApiError) {
+        res.status(err.statusCode).json({ error: err.message });
+        return;
+      }
       const message =
-        err instanceof Error ? err.message : 'Gagal menyusun narasi dari layanan AI.';
+        err instanceof Error ? err.message : 'Gagal menyusun dan menyimpan narasi AI.';
       res.status(502).json({ error: message });
     }
   }
@@ -4654,14 +4879,20 @@ app.post(
 
       const activeSem = db.semesters.find((s) => s.isActive) ?? db.semesters[0];
       if (activeSem) {
-        await admin.from('semester_reports').insert({
-          id: makeId('rep'),
-          student_id: studentId,
-          class_id: parsed.data.classId,
-          semester_id: activeSem.id,
-          version: 1,
-          status: 'DRAFT',
-        });
+        const initRep = await admin.from('semester_reports').upsert(
+          {
+            id: makeId('rep'),
+            student_id: studentId,
+            class_id: parsed.data.classId,
+            semester_id: activeSem.id,
+            version: 1,
+            status: 'DRAFT',
+          },
+          { onConflict: 'student_id,semester_id', ignoreDuplicates: true }
+        );
+        if (initRep.error) {
+          console.warn('[spmb] Gagal membuat draf raport awal:', initRep.error.message);
+        }
       }
 
       const nowIso = new Date().toISOString();

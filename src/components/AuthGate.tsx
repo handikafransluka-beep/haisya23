@@ -128,10 +128,10 @@ export function AuthGate({
               <div className="grid grid-cols-3 gap-3 sm:gap-6">
                 <div>
                   <div className="font-mono text-2xl sm:text-3xl font-semibold text-[#C5A568] tabular-nums">
-                    {studentCount}
+                    2
                   </div>
                   <div className="text-[11px] sm:text-xs text-[#CBD8D0] mt-1">
-                    Peserta Didik
+                    Kampus Aktif
                   </div>
                 </div>
                 <div>
